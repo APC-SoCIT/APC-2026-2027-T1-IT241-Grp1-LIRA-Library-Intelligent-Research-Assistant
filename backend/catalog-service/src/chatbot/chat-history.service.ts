@@ -132,6 +132,10 @@ export class ChatHistoryService {
       content: message.content,
       ...(message.citation ? { citation: message.citation } : {}),
       ...(message.matchedKnowledge ? { matchedKnowledge: message.matchedKnowledge } : {}),
+      ...(message.bullets ? { bullets: message.bullets } : {}),
+      ...(message.details ? { details: message.details } : {}),
+      ...(message.feedbackId ? { feedbackId: message.feedbackId } : {}),
+      ...(message.feedbackSource ? { feedbackSource: message.feedbackSource } : {}),
     }));
     const rows = await this.rest<ChatMessageRow>('chat_messages', { select: '*' }, 'POST', {
       session_id: sessionId,

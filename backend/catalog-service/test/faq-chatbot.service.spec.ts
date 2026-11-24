@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { FaqChatbotService } from '../src/chatbot/faq-chatbot.service';
 import { KnowledgeService } from '../src/knowledge/knowledge.service';
+import { AssistantManagementService } from '../src/chatbot/assistant-management.service';
 
 describe('FaqChatbotService', () => {
   const config = {
@@ -8,6 +9,7 @@ describe('FaqChatbotService', () => {
     model: 'openai/gpt-4o-mini',
   };
   const knowledge = { listAllForAssistant: jest.fn() };
+  const management = { getSettings: jest.fn().mockResolvedValue({ answerStyle: 'brief', updatedAt: '2026-11-25T00:00:00Z' }) };
   let service: FaqChatbotService;
   let fetchSpy: jest.SpyInstance;
 
@@ -17,7 +19,7 @@ describe('FaqChatbotService', () => {
       getOrThrow: jest.fn().mockReturnValue(config),
     } as unknown as ConfigService;
     knowledge.listAllForAssistant.mockResolvedValue([]);
-    service = new FaqChatbotService(configService, knowledge as unknown as KnowledgeService);
+    service = new FaqChatbotService(configService, knowledge as unknown as KnowledgeService, management as unknown as AssistantManagementService);
     fetchSpy = jest.spyOn(globalThis, 'fetch');
   });
 
@@ -37,7 +39,7 @@ describe('FaqChatbotService', () => {
       updatedAt: '2026-11-20T10:00:00.123456+00:00',
     }]);
     fetchSpy.mockResolvedValue(response(200, {
-      choices: [{ message: { content: 'Late returns are Php 20.00 per book, per day.' } }],
+      choices: [{ message: { content: JSON.stringify({ lead: 'Late returns are Php 20.00 per book, per day.', bullets: ['Return on time.'], details: 'Ask the librarian if you need help.' }) } }],
     }));
 
     const result = await service.answer({
@@ -46,6 +48,9 @@ describe('FaqChatbotService', () => {
     });
 
     expect(result.answer).toBe('Late returns are Php 20.00 per book, per day.');
+    expect(result.bullets).toEqual(['Return on time.']);
+    expect(result.details).toBe('Ask the librarian if you need help.');
+    expect(result.responseId).toMatch(/^[0-9a-f-]{36}$/);
     expect(result.matchedKnowledge.map(({ id }) => id)).toContain('fine-policy');
     expect(fetchSpy).toHaveBeenCalledWith(
       'https://openrouter.ai/api/v1/chat/completions',
@@ -59,7 +64,8 @@ describe('FaqChatbotService', () => {
     );
     const request = JSON.parse(String(fetchSpy.mock.calls[0][1].body));
     expect(request.model).toBe('openai/gpt-4o-mini');
-    expect(request.max_tokens).toBe(450);
+    expect(request.max_tokens).toBe(850);
+    expect(request.response_format.type).toBe('json_schema');
     expect(request.messages[0].content).toContain('Php 20.00 per book, per day');
   });
 
@@ -122,6 +128,18 @@ describe('FaqChatbotService', () => {
 
     await expect(service.answer({ question: 'How much is the library fine?' }))
       .rejects.toThrow('OpenRouter FAQ service request failed');
+  });
+
+  it('tests an unsaved librarian style through the same answer path', async () => {
+    management.getSettings.mockClear();
+    fetchSpy.mockResolvedValue(response(200, {
+      choices: [{ message: { content: JSON.stringify({ lead: 'Answer.', bullets: [], details: 'More context.' }) } }],
+    }));
+    const result = await service.answer({ question: 'When does the library open?' }, 'detailed');
+    expect(management.getSettings).not.toHaveBeenCalled();
+    const request = JSON.parse(String(fetchSpy.mock.calls[0][1].body));
+    expect(request.messages[0].content).toContain('Answer style: detailed');
+    expect(result.details).toBe('More context.');
   });
 
   function response(status: number, body: unknown): Response {

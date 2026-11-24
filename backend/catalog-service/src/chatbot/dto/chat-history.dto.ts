@@ -1,6 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsBoolean, IsIn, IsNotEmpty, IsObject, IsOptional, IsString, IsUrl, MaxLength,
+  ArrayMaxSize, IsArray, IsBoolean, IsIn, IsNotEmpty, IsObject, IsOptional, IsString, IsUrl, IsUUID, MaxLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -80,4 +80,24 @@ export class ChatConversationMessageDto {
   @ValidateNested({ each: true })
   @Type(() => ChatKnowledgeSourceDto)
   matchedKnowledge?: ChatKnowledgeSourceDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3)
+  @IsString({ each: true })
+  @MaxLength(1200, { each: true })
+  bullets?: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(12000)
+  details?: string;
+
+  @IsOptional()
+  @IsUUID()
+  feedbackId?: string;
+
+  @IsOptional()
+  @IsIn(['faq', 'summary'])
+  feedbackSource?: 'faq' | 'summary';
 }

@@ -15,6 +15,7 @@ import {
   renameChatConversation,
   saveChatConversationMessage,
   setChatHistoryPreference,
+  submitAssistantFeedback,
 } from '../../services/catalogService'
 import { detectCitationStyle, findBookForCitation, formatBookCitation, isCitationRequest } from '../../utils/bookCitation'
 import { findBookForSummary, findReadableBookResource, isBookSummaryRequest } from '../../utils/bookSummary'
@@ -88,6 +89,8 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
   const [isHistoryBusy, setIsHistoryBusy] = useState(false)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [expandedMessages, setExpandedMessages] = useState({})
+  const [feedbackByResponse, setFeedbackByResponse] = useState({})
   const conversationIdRef = useRef('')
   const saveHistoryRef = useRef(false)
   const messageEndRef = useRef(null)
@@ -123,6 +126,8 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
     setPendingSummary(false)
     setIsHistoryOpen(false)
     setIsSettingsOpen(false)
+    setExpandedMessages({})
+    setFeedbackByResponse({})
 
     if (!userId) {
       setHistoryReady(true)
@@ -171,6 +176,10 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
         content: message.content,
         ...(message.citation ? { citation: message.citation } : {}),
         ...(message.matchedKnowledge ? { matchedKnowledge: message.matchedKnowledge } : {}),
+        ...(message.bullets ? { bullets: message.bullets } : {}),
+        ...(message.details ? { details: message.details } : {}),
+        ...(message.feedbackId ? { feedbackId: message.feedbackId } : {}),
+        ...(message.feedbackSource ? { feedbackSource: message.feedbackSource } : {}),
       })
       const updatedAt = new Date().toISOString()
       setConversations((current) => current
@@ -282,6 +291,7 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
 
       try {
         let content
+        let summaryMessage = {}
         if (!userId) {
           setPendingSummary(false)
           content = t('chatbotSummarySignIn')
@@ -300,11 +310,22 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
               const verification = summary.status === 'approved'
                 ? t('chatbotSummaryVerified')
                 : t('chatbotSummaryPending')
-              content = `${verification}\n\n${summary.summary}`
+              if (summary.status !== 'approved') {
+                content = `${verification} The summary will be available after librarian approval.`
+              } else {
+                const full = summary.summary || ''
+                const fallbackBrief = full.match(/^.{1,220}?[.!?](?:\s|$)/s)?.[0]?.trim() || full.slice(0, 180)
+                content = `${verification}\n\n${summary.briefSummary || fallbackBrief}`
+                summaryMessage = {
+                  details: full !== (summary.briefSummary || fallbackBrief) ? full : '',
+                  feedbackId: summary.id,
+                  feedbackSource: 'summary',
+                }
+              }
             }
           }
         }
-        const assistantMessage = { role: 'assistant', content, createdAt: new Date().toISOString() }
+        const assistantMessage = { role: 'assistant', content, ...summaryMessage, createdAt: new Date().toISOString() }
         setMessages((current) => [...current, assistantMessage])
         await persistMessage(assistantMessage, question)
         setFailedQuestion('')
@@ -340,6 +361,10 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
       const assistantMessage = {
         role: 'assistant',
         content: result.answer,
+        bullets: result.bullets,
+        details: result.details,
+        feedbackId: result.responseId,
+        feedbackSource: 'faq',
         matchedKnowledge: result.matchedKnowledge,
         createdAt: new Date().toISOString(),
       }
@@ -360,11 +385,23 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
     if (question) sendQuestion(question)
   }
 
+  const leaveFeedback = async (message, reason) => {
+    if (!userId || !message.feedbackId || feedbackByResponse[message.feedbackId]) return
+    setFeedbackByResponse((current) => ({ ...current, [message.feedbackId]: 'sending' }))
+    try {
+      await submitAssistantFeedback(message.feedbackId, message.feedbackSource, reason)
+      setFeedbackByResponse((current) => ({ ...current, [message.feedbackId]: 'sent' }))
+    } catch {
+      setFeedbackByResponse((current) => ({ ...current, [message.feedbackId]: 'error' }))
+    }
+  }
+
   const startNewConversation = () => {
     conversationIdRef.current = ''
     setConversationId('')
     setConversationTitleOverride('')
     setMessages([])
+    setExpandedMessages({})
     setPendingCitation(null)
     setPendingSummary(false)
     setError('')
@@ -383,6 +420,7 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
       setConversationId(id)
       setConversationTitleOverride('')
       setMessages(conversation.messages)
+      setExpandedMessages({})
       setPendingCitation(null)
       setPendingSummary(false)
       setError('')
@@ -690,6 +728,9 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
                                 </>
                               ) : message.content}
                             </p>
+                            {message.bullets?.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{message.bullets.map((bullet, bulletIndex) => <li key={`${index}-${bulletIndex}`}>{bullet}</li>)}</ul>}
+                            {message.details && <div className="mt-2"><button type="button" onClick={() => setExpandedMessages((current) => ({ ...current, [index]: !current[index] }))} aria-expanded={Boolean(expandedMessages[index])} className="font-semibold text-[#003A70] underline underline-offset-2">{expandedMessages[index] ? 'Show less' : 'Show more'}</button>{expandedMessages[index] && <p className="mt-2 whitespace-pre-wrap">{message.details}</p>}</div>}
+                            {userId && message.feedbackId && <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-current/15 pt-2 text-xs"><span>Was this helpful?</span><button type="button" disabled={feedbackByResponse[message.feedbackId] === 'sending' || feedbackByResponse[message.feedbackId] === 'sent'} onClick={() => leaveFeedback(message, 'too_long')} className="underline underline-offset-2 disabled:opacity-50">Too long</button><button type="button" disabled={feedbackByResponse[message.feedbackId] === 'sending' || feedbackByResponse[message.feedbackId] === 'sent'} onClick={() => leaveFeedback(message, 'not_helpful')} className="underline underline-offset-2 disabled:opacity-50">Not helpful</button>{feedbackByResponse[message.feedbackId] === 'sent' && <span role="status">Thanks for the feedback.</span>}{feedbackByResponse[message.feedbackId] === 'error' && <span role="alert">Could not send feedback. Please try again.</span>}</div>}
                             {message.matchedKnowledge?.length > 0 && (
                               <div className="mt-2 border-t border-current/15 pt-2 text-xs">
                                 {message.matchedKnowledge?.map((entry) => (

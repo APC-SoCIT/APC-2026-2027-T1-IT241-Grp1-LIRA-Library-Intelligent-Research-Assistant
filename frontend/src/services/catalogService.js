@@ -89,6 +89,35 @@ export async function askLibraryFaq(question, history, language) {
   }, liraApiUrl)
 }
 
+export function submitAssistantFeedback(responseId, source, reason) {
+  return authenticatedLiraRequest('/chatbot/feedback', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ responseId, source, reason }),
+  })
+}
+
+export function getAssistantSettings() {
+  return authenticatedLiraRequest('/librarian/assistant/settings', { cache: 'no-store' })
+}
+
+export function updateAssistantSettings(answerStyle, expectedUpdatedAt) {
+  return authenticatedLiraRequest('/librarian/assistant/settings', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ answerStyle, expectedUpdatedAt }),
+  })
+}
+
+export function testAssistantAnswer(question, answerStyle) {
+  return authenticatedLiraRequest('/librarian/assistant/test', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question, answerStyle }),
+  })
+}
+
+export function getAssistantFeedbackCounts() {
+  return authenticatedLiraRequest('/librarian/assistant/feedback', { cache: 'no-store' })
+}
+
 export function getChatHistoryPreference() {
   return authenticatedLiraRequest('/chatbot/preferences')
 }
@@ -168,7 +197,7 @@ export async function requestBookSummary(bookId, resourceId) {
     await new Promise((resolve) => window.setTimeout(resolve, 2000))
     summary = await getBookSummary(bookId, resourceId)
   }
-  if (!summary || summary.status === 'generating' || !summary.summary) {
+  if (!summary || summary.status === 'generating') {
     throw new Error('The shared summary is not ready yet. Please ask again shortly.')
   }
   return summary

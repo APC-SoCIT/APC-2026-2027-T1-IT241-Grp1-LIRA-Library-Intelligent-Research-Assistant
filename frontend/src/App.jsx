@@ -6,6 +6,7 @@ import ReaderPage from './pages/ReaderPage'
 import LibrarianCatalogPage from './pages/LibrarianCatalogPage'
 import LibrarianKnowledgePage from './pages/LibrarianKnowledgePage'
 import LibrarianBookSummariesPage from './pages/LibrarianBookSummariesPage'
+import LibrarianAssistantPage from './pages/LibrarianAssistantPage'
 
 
 function App() {
@@ -20,6 +21,7 @@ function App() {
         <Route path="/catalog/librarian" element={<LibrarianCatalogPage />} />
         <Route path="/catalog/librarian/knowledge" element={<LibrarianKnowledgePage />} />
         <Route path="/catalog/librarian/summaries" element={<LibrarianBookSummariesPage />} />
+        <Route path="/catalog/librarian/assistant" element={<LibrarianAssistantPage />} />
       </Routes>
     </Router>
   )

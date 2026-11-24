@@ -29,13 +29,14 @@ export default function LibrarianBookSummariesPage() {
   const [filter, setFilter] = useState('pending_review')
   const [selectedId, setSelectedId] = useState('')
   const [draft, setDraft] = useState('')
+  const [briefDraft, setBriefDraft] = useState('')
   const [reviewerNote, setReviewerNote] = useState('')
   const [loadState, setLoadState] = useState('loading')
   const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState(null)
   const [reloadKey, setReloadKey] = useState(0)
   const selected = summaries.find((summary) => summary.id === selectedId)
-  const dirty = Boolean(selected && (draft !== (selected.summary || '') || reviewerNote !== (selected.reviewerNote || '')))
+  const dirty = Boolean(selected && (draft !== (selected.summary || '') || briefDraft !== (selected.briefSummary || '') || reviewerNote !== (selected.reviewerNote || '')))
 
   useEffect(() => {
     let active = true
@@ -44,6 +45,7 @@ export default function LibrarianBookSummariesPage() {
     setSummaries([])
     setSelectedId('')
     setDraft('')
+    setBriefDraft('')
     setReviewerNote('')
     setLoadState('loading')
     if (!userId) return () => { active = false }
@@ -67,6 +69,7 @@ export default function LibrarianBookSummariesPage() {
         setSummaries(items)
         setSelectedId(items[0]?.id || '')
         setDraft(items[0]?.summary || '')
+        setBriefDraft(items[0]?.briefSummary || '')
         setLoadState('ready')
       } catch (error) {
         if (!active) return
@@ -86,6 +89,7 @@ export default function LibrarianBookSummariesPage() {
     if (!mayLeave()) return
     setSelectedId(summary.id)
     setDraft(summary.summary || '')
+    setBriefDraft(summary.briefSummary || '')
     setReviewerNote('')
     setStatus(null)
   }
@@ -102,14 +106,15 @@ export default function LibrarianBookSummariesPage() {
   }
 
   async function submitReview(action) {
-    if (!selected || saving || !draft.trim()) return
+    if (!selected || saving || (action === 'approve' && (!draft.trim() || !briefDraft.trim()))) return
     const requestUser = userId
     setSaving(true)
     setStatus(null)
     try {
       const reviewed = await reviewBookSummary(selected.id, {
         action,
-        summary: draft.trim(),
+        ...(draft.trim() ? { summary: draft.trim() } : {}),
+        ...(briefDraft.trim() ? { briefSummary: briefDraft.trim() } : {}),
         reviewerNote: reviewerNote.trim() || null,
         expectedUpdatedAt: selected.updatedAt,
       })
@@ -121,6 +126,7 @@ export default function LibrarianBookSummariesPage() {
       setSummaries(remaining)
       setSelectedId(next?.id || '')
       setDraft(next?.summary || '')
+      setBriefDraft(next?.briefSummary || '')
       setReviewerNote('')
       setStatus({ type: 'success', message: action === 'approve' ? 'Summary approved and published.' : 'Summary rejected.' })
     } catch (error) {
@@ -208,6 +214,9 @@ export default function LibrarianBookSummariesPage() {
             </dl>
             {selected.status === 'pending_review' ? <form onSubmit={(event) => { event.preventDefault(); submitReview('approve') }}>
             <fieldset disabled={saving || loadState !== 'ready'} className="space-y-4">
+              <label className="block text-sm font-semibold text-slate-700">TL;DR <span className="font-normal text-slate-500">Shown first to students after approval</span>
+                <textarea required minLength={1} maxLength={1200} rows={4} value={briefDraft} onChange={(event) => setBriefDraft(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal leading-6 text-slate-800 focus:border-[#004B87] focus:outline-none focus:ring-2 focus:ring-blue-100" />
+              </label>
               <label className="block text-sm font-semibold text-slate-700">Summary
                 <textarea required minLength={1} maxLength={30000} rows={16} value={draft} onChange={(event) => setDraft(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal leading-6 text-slate-800 focus:border-[#004B87] focus:outline-none focus:ring-2 focus:ring-blue-100" />
               </label>
@@ -218,12 +227,13 @@ export default function LibrarianBookSummariesPage() {
             <div className="knowledge-editor-footer">
               <span>Generated {updatedLabel(selected.generatedAt)}</span>
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={saving || !draft.trim()} onClick={() => submitReview('reject')} className="inline-flex items-center gap-2 rounded-lg border border-red-300 bg-white px-4 py-2 font-semibold text-red-700 disabled:opacity-50"><FiX aria-hidden="true" /> Reject</button>
-                <button type="submit" disabled={saving || !draft.trim()} className="inline-flex items-center gap-2 rounded-lg bg-[#004B87] px-4 py-2 font-semibold text-white disabled:opacity-50"><FiCheck aria-hidden="true" /> {saving ? 'Saving…' : 'Save & approve'}</button>
+                <button type="button" disabled={saving} onClick={() => submitReview('reject')} className="inline-flex items-center gap-2 rounded-lg border border-red-300 bg-white px-4 py-2 font-semibold text-red-700 disabled:opacity-50"><FiX aria-hidden="true" /> Reject</button>
+                <button type="submit" disabled={saving || !draft.trim() || !briefDraft.trim()} className="inline-flex items-center gap-2 rounded-lg bg-[#004B87] px-4 py-2 font-semibold text-white disabled:opacity-50"><FiCheck aria-hidden="true" /> {saving ? 'Saving…' : 'Save & approve'}</button>
               </div>
             </div>
             </form> : <section className="space-y-3">
               <p className="text-sm text-slate-600">Generated {updatedLabel(selected.generatedAt)}{selected.reviewedAt ? ` · reviewed ${updatedLabel(selected.reviewedAt)}` : ''}</p>
+              {selected.briefSummary && <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-800"><strong>TL;DR</strong><p className="mt-2 whitespace-pre-line">{selected.briefSummary}</p></div>}
               {selected.summary
                 ? <p className="whitespace-pre-line rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-800">{selected.summary}</p>
                 : <p className="text-sm text-slate-600">{selected.status === 'generating' ? 'Summary generation is still in progress.' : 'No summary text was saved for this record.'}</p>}
