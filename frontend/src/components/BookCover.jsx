@@ -27,10 +27,12 @@ export default function BookCover({ book, className = '' }) {
 
   if (sources.length === 0 || sourceIndex >= sources.length) {
     return (
-      <div className={`relative flex flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#EAF2FA] to-[#D3E2F0] px-2 text-center text-[#003A70] ${className}`}>
-        <div className="absolute inset-y-0 left-0 w-2 bg-[#004B87]/25" aria-hidden="true" />
-        <FiBookOpen className="mb-2 h-7 w-7 shrink-0" aria-hidden="true" />
+      <div className={`relative flex flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#FFF9E6] via-[#F7F4E9] to-[#DCE8F4] px-2 text-center text-[#003A70] ${className}`}>
+        <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-b from-[#F8C944] via-[#D99A00] to-[#AD7800]" aria-hidden="true" />
+        <div className="absolute inset-y-2 left-2 w-px bg-white/70" aria-hidden="true" />
+        <FiBookOpen className="mb-2 h-7 w-7 shrink-0 text-[#B47C00]" aria-hidden="true" />
         <span className="line-clamp-3 text-[0.6rem] font-semibold leading-tight">{book.title}</span>
+        <span className="my-1.5 h-px w-8 bg-[#D99A00]/70" aria-hidden="true" />
         <span className="mt-1 line-clamp-2 text-[0.52rem]">{book.author || 'Author not listed'}</span>
         <span className="sr-only">No external cover image is available; this is a generated text fallback.</span>
       </div>

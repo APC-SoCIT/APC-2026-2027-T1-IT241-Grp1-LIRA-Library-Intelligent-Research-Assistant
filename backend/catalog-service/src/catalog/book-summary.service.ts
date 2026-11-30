@@ -9,7 +9,7 @@ import { CatalogService } from './catalog.service';
 import { BookSummaryExtractor } from './book-summary-extractor';
 import { ResourceContentService } from './resource-content.service';
 import { ResourceFormat } from './resource.types';
-import { BookSummaryStatus, ReviewBookSummaryDto } from './book-summary.dto';
+import { BookSummaryStatus, RegenerateBookSummaryDto, ReviewBookSummaryDto } from './book-summary.dto';
 
 const DAILY_GENERATION_LIMIT = 3;
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
@@ -23,7 +23,7 @@ interface BookSummaryRow {
   book_title: string;
   source_language: string;
   summary: string | null;
-  brief_summary: string | null;
+  synopsis: string | null;
   status: BookSummaryStatus;
   generation_token: string;
   generated_by: string | null;
@@ -47,7 +47,7 @@ export interface PublicBookSummary {
   bookTitle: string;
   sourceLanguage: string;
   summary: string | null;
-  briefSummary: string | null;
+  synopsis: string | null;
   status: BookSummaryStatus;
   generatedAt: string;
   reviewedAt: string | null;
@@ -106,7 +106,7 @@ export class BookSummaryService {
 
     try {
       const sourceText = await this.extractor.extract(bytes, resource.format, book.language);
-      const generated = await this.summarize(book, sourceText);
+      const generated = await this.summarize(book, sourceText, 'both');
       const updated = await this.rest<BookSummaryRow>('book_summaries', {
         id: `eq.${summary.id}`,
         generation_token: `eq.${generationToken}`,
@@ -114,7 +114,7 @@ export class BookSummaryService {
         select: '*',
       }, 'PATCH', {
         summary: generated.summary,
-        brief_summary: generated.briefSummary,
+        synopsis: generated.synopsis,
         status: 'pending_review',
         updated_at: new Date().toISOString(),
       });
@@ -146,8 +146,8 @@ export class BookSummaryService {
     if (existing.status !== 'pending_review' || existing.updated_at !== input.expectedUpdatedAt) {
       throw new ConflictException('This summary changed. Reload the review queue before saving.');
     }
-    if (input.action === 'approve' && (!(input.summary ?? existing.summary)?.trim() || !(input.briefSummary ?? existing.brief_summary)?.trim())) {
-      throw new BadRequestException('A TL;DR and full summary are required before approval.');
+    if (input.action === 'approve' && !(input.summary ?? existing.summary)?.trim()) {
+      throw new BadRequestException('A summary is required before approval.');
     }
 
     const updated = await this.rest<BookSummaryRow>('book_summaries', {
@@ -157,7 +157,7 @@ export class BookSummaryService {
       select: '*',
     }, 'PATCH', {
       ...(input.summary !== undefined ? { summary: input.summary } : {}),
-      ...(input.briefSummary !== undefined ? { brief_summary: input.briefSummary } : {}),
+      ...(input.synopsis !== undefined ? { synopsis: input.synopsis } : {}),
       status: input.action === 'approve' ? 'approved' : 'rejected',
       reviewed_by: librarianId,
       reviewed_at: new Date().toISOString(),
@@ -165,6 +165,53 @@ export class BookSummaryService {
       updated_at: new Date().toISOString(),
     });
     if (!updated[0]) throw new ConflictException('This summary changed. Reload the review queue before saving.');
+    return this.toPublicSummary(updated[0]);
+  }
+
+  async regenerateSummary(
+    summaryId: string,
+    librarianId: string,
+    input: RegenerateBookSummaryDto,
+  ): Promise<PublicBookSummary> {
+    const existing = await this.findById(summaryId);
+    if (!existing) throw new NotFoundException('Generated summary not found.');
+    if (existing.status !== 'pending_review' || existing.updated_at !== input.expectedUpdatedAt) {
+      throw new ConflictException('This summary changed. Reload the review queue before regenerating.');
+    }
+
+    const book = await this.catalog.getBook(existing.book_id);
+    const resource = book.resources.find((entry) => entry.id === existing.resource_id);
+    if (!resource || !resource.contentUrl || !this.isSupportedFormat(resource.format)) {
+      throw new BadRequestException('This ebook resource cannot be summarized.');
+    }
+
+    const target = input.target ?? 'both';
+    const bytes = await this.readResource(book, existing.resource_id);
+    const sourceText = await this.extractor.extract(bytes, resource.format, book.language);
+    const generated = await this.summarize(
+      book,
+      sourceText,
+      target,
+      input.reviewerNote ?? undefined,
+      existing.synopsis ?? undefined,
+      existing.summary ?? undefined,
+    );
+
+    const patch: Record<string, unknown> = {
+      reviewer_note: input.reviewerNote ?? null,
+      reviewed_by: librarianId,
+      updated_at: new Date().toISOString(),
+    };
+    if (target === 'both' || target === 'synopsis') patch.synopsis = generated.synopsis;
+    if (target === 'both' || target === 'summary') patch.summary = generated.summary;
+
+    const updated = await this.rest<BookSummaryRow>('book_summaries', {
+      id: `eq.${summaryId}`,
+      status: 'eq.pending_review',
+      updated_at: `eq.${input.expectedUpdatedAt}`,
+      select: '*',
+    }, 'PATCH', patch);
+    if (!updated[0]) throw new ConflictException('This summary changed. Reload the review queue before regenerating.');
     return this.toPublicSummary(updated[0]);
   }
 
@@ -190,11 +237,18 @@ export class BookSummaryService {
     return Buffer.concat(chunks, totalBytes);
   }
 
-  private async summarize(book: Book, text: string): Promise<{ briefSummary: string; summary: string }> {
+  private async summarize(
+    book: Book,
+    text: string,
+    target: 'both' | 'synopsis' | 'summary' = 'both',
+    reviewerNote?: string,
+    previousSynopsis?: string,
+    previousSummary?: string,
+  ): Promise<{ synopsis: string; summary: string }> {
     const chunks = this.splitIntoChunks(text);
     let finalText: string;
     if (chunks.length === 1) {
-      finalText = await this.requestSummary(book, chunks[0], true);
+      finalText = await this.requestSummary(book, chunks[0], true, target, reviewerNote, previousSynopsis, previousSummary);
     } else {
       const partialSummaries: string[] = [];
       for (const [index, chunk] of chunks.entries()) {
@@ -202,31 +256,73 @@ export class BookSummaryService {
           book,
           `Part ${index + 1} of ${chunks.length}:\n${chunk}`,
           false,
+          target,
         ));
       }
-      finalText = await this.requestSummary(book, partialSummaries.join('\n\n'), true);
+      finalText = await this.requestSummary(book, partialSummaries.join('\n\n'), true, target, reviewerNote, previousSynopsis, previousSummary);
     }
-    let briefSummary = '';
+
+    let synopsis = '';
     let normalized = finalText.trim();
-    try {
-      const parsed: unknown = JSON.parse(normalized);
-      if (parsed && typeof parsed === 'object' && 'briefSummary' in parsed && typeof parsed.briefSummary === 'string' && 'summary' in parsed && typeof parsed.summary === 'string') {
-        briefSummary = parsed.briefSummary.trim();
-        normalized = parsed.summary.trim();
+    if (target === 'both') {
+      try {
+        const parsed: unknown = JSON.parse(normalized);
+        if (parsed && typeof parsed === 'object' && 'synopsis' in parsed && typeof parsed.synopsis === 'string' && 'summary' in parsed && typeof parsed.summary === 'string') {
+          synopsis = parsed.synopsis.trim();
+          normalized = parsed.summary.trim();
+        }
+      } catch { /* A legacy or unsupported model may return plain text; librarian review can add a synopsis. */ }
+      if (!normalized || normalized.length > 30000 || synopsis.length > 1200) {
+        this.logger.error('OpenRouter returned an empty or oversized book summary');
+        throw new ServiceUnavailableException('The summary provider returned an invalid response.');
       }
-    } catch { /* A legacy or unsupported model may return plain text; librarian review can add a TL;DR. */ }
-    if (!normalized || normalized.length > 30000 || briefSummary.length > 1200) {
+      return { synopsis, summary: normalized };
+    }
+
+    if (target === 'synopsis') {
+      if (!normalized || normalized.length > 1200) {
+        this.logger.error('OpenRouter returned an empty or oversized book synopsis');
+        throw new ServiceUnavailableException('The summary provider returned an invalid response.');
+      }
+      return { synopsis: normalized, summary: previousSummary ?? '' };
+    }
+
+    if (!normalized || normalized.length > 30000) {
       this.logger.error('OpenRouter returned an empty or oversized book summary');
       throw new ServiceUnavailableException('The summary provider returned an invalid response.');
     }
-    return { briefSummary, summary: normalized };
+    return { synopsis: previousSynopsis ?? '', summary: normalized };
   }
 
-  private async requestSummary(book: Book, source: string, finalSummary: boolean): Promise<string> {
+  private async requestSummary(
+    book: Book,
+    source: string,
+    finalSummary: boolean,
+    target: 'both' | 'synopsis' | 'summary' = 'both',
+    reviewerNote?: string,
+    previousSynopsis?: string,
+    previousSummary?: string,
+  ): Promise<string> {
     const modelConfig = this.config.getOrThrow<{ openRouterApiKey: string; model: string }>('app.chatbot');
     if (!modelConfig.openRouterApiKey) {
       throw new ServiceUnavailableException('Book summarization is not configured.');
     }
+    const userParts = [`Book title: ${book.title || 'Untitled'}`];
+    if (finalSummary && (target === 'both' || target === 'synopsis') && previousSynopsis) {
+      userParts.push(`Previous synopsis draft:\n${previousSynopsis}`);
+    }
+    if (finalSummary && (target === 'both' || target === 'summary') && previousSummary) {
+      userParts.push(`Previous full summary draft:\n${previousSummary}`);
+    }
+    if (finalSummary && reviewerNote) userParts.push(`Librarian revision instructions:\n${reviewerNote}`);
+    userParts.push(`Source text:\n${source}`);
+
+    const finalInstruction = target === 'both'
+      ? 'Return JSON with synopsis (a concise, engaging short synopsis of at most 100 words) and summary (a coherent full summary of the book’s main ideas, events, and conclusions). Retain important caveats. If librarian revision instructions are provided, apply them while staying faithful to the source text.'
+      : target === 'synopsis'
+        ? 'Write only a concise, engaging short synopsis of at most 100 words, retaining important caveats. If librarian revision instructions are provided, apply them while staying faithful to the source text.'
+        : 'Write only a coherent full summary of the book’s main ideas, events, and conclusions, retaining important caveats. If librarian revision instructions are provided, apply them while staying faithful to the source text.';
+
     let response: Response;
     try {
       response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -246,20 +342,20 @@ export class BookSummaryService {
                 'Use only information stated in the source. Do not invent details or reproduce long passages verbatim.',
                 `Write in the book's language${book.language ? ` (${book.language})` : ''}.`,
                 finalSummary
-                  ? 'Return JSON with briefSummary (a direct TL;DR of at most 100 words) and summary (a coherent full summary of the book’s main ideas, events, and conclusions). The brief must retain important caveats.'
+                  ? finalInstruction
                   : 'Summarize this section faithfully, preserving its important claims, events, and terms.',
               ].join(' '),
             },
-            { role: 'user', content: `Book title: ${book.title || 'Untitled'}\n\nSource text:\n${source}` },
+            { role: 'user', content: userParts.join('\n\n') },
           ],
-          max_tokens: finalSummary ? 1400 : 350,
+          max_tokens: finalSummary ? (target === 'synopsis' ? 350 : 1400) : 350,
           temperature: 0.2,
-          ...(finalSummary ? { response_format: {
+          ...(finalSummary && target === 'both' ? { response_format: {
             type: 'json_schema', json_schema: {
               name: 'lira_book_summary', strict: true,
               schema: { type: 'object', additionalProperties: false,
-                properties: { briefSummary: { type: 'string' }, summary: { type: 'string' } },
-                required: ['briefSummary', 'summary'],
+                properties: { synopsis: { type: 'string' }, summary: { type: 'string' } },
+                required: ['synopsis', 'summary'],
               },
             },
           } } : {}),
@@ -330,7 +426,7 @@ export class BookSummaryService {
       bookTitle: row.book_title,
       sourceLanguage: row.source_language,
       summary: row.summary,
-      briefSummary: row.brief_summary,
+      synopsis: row.synopsis,
       status: row.status,
       generatedAt: row.generated_at,
       reviewedAt: row.reviewed_at,
@@ -340,7 +436,9 @@ export class BookSummaryService {
 
   private toStudentSummary(row: BookSummaryRow): PublicBookSummary {
     const summary = this.toPublicSummary(row);
-    if (row.status !== 'approved') return { ...summary, summary: null, briefSummary: null };
+    if (!['approved', 'pending_review'].includes(row.status)) {
+      return { ...summary, summary: null, synopsis: null };
+    }
     return summary;
   }
 

@@ -108,6 +108,7 @@ export default function OpacSearchResults({
   onSelectBook,
   onSaveBookmark,
   isBookmarked,
+  demoMode = false,
 }) {
   const t = (key) => translate(language, key)
   const [currentPage, setCurrentPage] = useState(1)
@@ -221,7 +222,7 @@ export default function OpacSearchResults({
             </h2>
             <p className="mt-1 text-sm text-[#607B9E]">
               {t('showing')} {filteredBooks.length} {filteredBooks.length === 1 ? t('record') : t('records')}
-              {sourceFilter === 'gutenberg' ? ` ${t('withGutenberg')}` : ` ${t('fromKohaSuffix')}`}
+              {sourceFilter === 'gutenberg' ? ` ${t('withGutenberg')}` : demoMode ? ' from demo collection' : ` ${t('fromKohaSuffix')}`}
             </p>
           </div>
           {selectedFacetCount > 0 && (
@@ -253,7 +254,7 @@ export default function OpacSearchResults({
             {pageBooks.map((book) => {
               const resources = getOnlineResources(book)
               return (
-                <article key={book.id} className="flex gap-4 rounded-2xl border border-[var(--apc-border)] bg-[var(--apc-surface)] p-4 shadow-sm transition-shadow hover:shadow-md sm:gap-5 sm:p-5">
+                <article key={book.id} className="flex gap-4 rounded-2xl border border-[var(--apc-border)] border-l-4 border-l-[#D99A00] bg-[var(--apc-surface)] p-4 shadow-sm transition-shadow hover:shadow-md sm:gap-5 sm:p-5">
                   <button
                     type="button"
                     onClick={() => onSelectBook(book)}

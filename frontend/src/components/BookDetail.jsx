@@ -90,20 +90,25 @@ export default function BookDetail({ book, language, onBack, onSaveBookmark, isB
                 <div className="mt-3 h-1 w-12 rounded-full bg-[#F2B51A]" aria-hidden="true" />
                 {book.subtitle && <p className="mt-2 text-base leading-relaxed text-[#526783]">{book.subtitle}</p>}
                 {book.author && <p className="mt-4 text-sm font-semibold text-[#334d6e]">{t('by')} {book.author}</p>}
-                {book.description && <div className="mt-4 border-t border-[var(--apc-border)] pt-3">
-                  <h2 className="text-sm font-semibold text-[#172B4D]">{t('summary')}</h2>
-                  <p className={`mt-1 text-sm leading-6 text-[#526783] ${isSummaryExpanded ? 'whitespace-pre-line' : 'line-clamp-3'}`}>{book.description}</p>
-                  {book.description.length > 220 && <button type="button" onClick={() => setIsSummaryExpanded((expanded) => !expanded)} className="mt-1 text-xs font-semibold text-[#003A70] hover:underline">
-                    {t(isSummaryExpanded ? 'showLess' : 'readMore')}
-                  </button>}
-                </div>}
+                {readableResources[0] ? (
+                  <div className="mt-4 border-t border-[var(--apc-border)] pt-3">
+                    <BookSummaryPanel book={book} resource={readableResources[0]} language={language} />
+                  </div>
+                ) : book.description ? (
+                  <div className="mt-4 border-t border-[var(--apc-border)] pt-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-semibold text-[#172B4D]">{t('summary')}</h2>
+                      <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">Added by librarian</span>
+                    </div>
+                    <p className={`mt-2 text-sm leading-6 text-[#526783] ${isSummaryExpanded ? 'whitespace-pre-line' : 'line-clamp-3'}`}>{book.description}</p>
+                    {book.description.length > 220 && <button type="button" onClick={() => setIsSummaryExpanded((expanded) => !expanded)} className="mt-1 text-xs font-semibold text-[#003A70] hover:underline">
+                      {t(isSummaryExpanded ? 'showLess' : 'readMore')}
+                    </button>}
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
-          {readableResources[0] && <section className="mt-5 rounded-2xl border border-[#c8d9ed] bg-white p-5">
-            <h2 className="mb-3 text-sm font-semibold text-[#172B4D]">AI book summary</h2>
-            <BookSummaryPanel book={book} resource={readableResources[0]} />
-          </section>}
 
           <section className="mt-7 overflow-hidden rounded-2xl border border-[#d4e0ef] bg-white">
             <div className="border-b-2 border-[#F2B51A] bg-[#004B87] px-4 py-4 text-white sm:px-5">

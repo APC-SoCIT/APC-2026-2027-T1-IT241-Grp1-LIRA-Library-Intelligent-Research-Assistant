@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { PaginationDto } from '../catalog/dto/pagination.dto';
 import { LibrarianGuard, LibrarianRequest } from '../shared/librarian.guard';
 import { KnowledgeUpdateDto, KnowledgeWriteDto } from './knowledge.dto';
@@ -25,5 +25,11 @@ export class KnowledgeController {
   @Header('Cache-Control', 'no-store')
   update(@Param('id', new ParseUUIDPipe()) id: string, @Body() input: KnowledgeUpdateDto, @Req() request: LibrarianRequest) {
     return this.knowledge.update(id, input, request.librarianUser.id);
+  }
+
+  @Delete(':id')
+  @Header('Cache-Control', 'no-store')
+  remove(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.knowledge.remove(id);
   }
 }

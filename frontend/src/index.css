@@ -1404,6 +1404,7 @@ body {
 .catalog-list-error.success { color: #22633f; background: #edf9f1; }
 
 .librarian-page { min-height: 100vh; padding: 34px max(18px, 6vw) 60px; color: #172b4d; background: #f4f7fb; }
+.librarian-demo-notice { max-width: 1180px; margin: 0 auto 14px; padding: 12px 16px; border: 1px solid #f0d48a; border-radius: 10px; color: #694d00; background: #fff8df; font-size: 14px; font-weight: 600; }
 .librarian-header { position: relative; isolation: isolate; overflow: hidden; display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; max-width: 1180px; margin: 0 auto 22px; padding: 30px; border: 1px solid rgba(255,255,255,.12); border-radius: 16px; color: #fff; background: radial-gradient(ellipse at 82% 120%, rgba(42,129,194,.5), transparent 42%), linear-gradient(118deg, #003A70 0%, #004B87 58%, #0d4b88 100%); box-shadow: 0 16px 36px rgba(11,57,120,.18); }
 .librarian-header::after { position: absolute; z-index: -1; right: 18%; top: -120px; width: 330px; height: 330px; border: 1px solid rgba(255,255,255,.11); border-radius: 50%; box-shadow: 0 0 0 34px rgba(255,255,255,.025), 0 0 0 78px rgba(255,255,255,.02); content: ''; }
 .librarian-header-content { position: relative; z-index: 1; }
@@ -1431,6 +1432,9 @@ body {
 .librarian-record-tools input, .librarian-record-tools select { min-width: 0; flex: 1; padding: 8px; border: 1px solid #cbd5e1; color: #172b4d; background: #fff; font: inherit; font-size: 12px; }
 .librarian-search { padding: 0; }
 .librarian-search svg { flex: 0 0 auto; color: #7890ad; }
+.librarian-record-tools label:focus-within input, .librarian-record-tools label:focus-within select { border-color: #2c6bb3; outline: 2px solid rgba(44,107,179,.14); }
+.librarian-clear-filters { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 10px; border: 1px solid #d5e0ec; border-radius: 7px; color: #38536f; background: #f8fafc; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.librarian-clear-filters:hover { border-color: #b9cde1; color: #0b4b92; background: #eef5fb; }
 .librarian-record-list { max-height: 620px; overflow-y: auto; }
 .librarian-record { display: grid; gap: 4px; width: 100%; padding: 12px; border: 0; border-top: 1px solid #e2e8f0; color: #38536f; background: #fff; text-align: left; cursor: pointer; }
 .librarian-record:hover, .librarian-record.active { background: #eef5fb; }

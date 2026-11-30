@@ -216,6 +216,14 @@ export function reviewBookSummary(id, input) {
   })
 }
 
+export function regenerateBookSummary(id, input) {
+  return authenticatedLiraRequest(`/librarian/book-summaries/${encodeURIComponent(id)}/regenerate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
 export async function getCatalogProfileRole() {
   if (!supabase) throw new Error('Supabase is not configured.')
   const { data: userData, error: userError } = await supabase.auth.getUser()

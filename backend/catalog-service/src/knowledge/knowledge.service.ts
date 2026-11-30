@@ -9,6 +9,8 @@ interface KnowledgeRow {
   title: string;
   content: string;
   source_url: string | null;
+  status?: 'draft' | 'active';
+  version?: number;
   created_at: string;
   updated_at: string;
 }
@@ -20,11 +22,13 @@ export interface KnowledgeEntry {
   title: string;
   content: string;
   sourceUrl: string | null;
+  status: 'draft' | 'active';
+  version: number;
   createdAt: string;
   updatedAt: string;
 }
 
-const columns = 'id,kind,category,title,content,source_url,created_at,updated_at';
+const columns = 'id,kind,category,title,content,source_url,status,version,created_at,updated_at';
 
 @Injectable()
 export class KnowledgeService {
@@ -33,15 +37,16 @@ export class KnowledgeService {
   async listAllForAssistant(): Promise<KnowledgeEntry[]> {
     const entries: KnowledgeEntry[] = [];
     for (let page = 1; ; page += 1) {
-      const result = await this.list(page, 100);
+      const result = await this.list(page, 100, 'active');
       entries.push(...result.items);
       if (result.items.length < 100) return entries;
     }
   }
 
-  async list(page: number, limit: number) {
+  async list(page: number, limit: number, status?: 'draft' | 'active') {
     const params = new URLSearchParams({ select: columns, order: 'updated_at.desc,id.asc',
       offset: String((page - 1) * limit), limit: String(limit) });
+    if (status) params.set('status', `eq.${status}`);
     const rows = await this.request(params);
     return { items: rows.map((row) => this.toEntry(row)), pagination: { page, limit } };
   }
@@ -67,14 +72,22 @@ export class KnowledgeService {
     return this.toEntry(rows[0]);
   }
 
+  async remove(id: string) {
+    const rows = await this.request(new URLSearchParams({ id: `eq.${id}`, select: columns }), { method: 'DELETE' });
+    if (!rows[0]) throw new NotFoundException('This knowledge entry no longer exists.');
+    return { deleted: true, id: rows[0].id };
+  }
+
   private toRow(input: KnowledgeWriteDto) {
     return { kind: input.kind, category: input.category, title: input.title,
-      content: input.content, source_url: input.sourceUrl ?? null };
+      content: input.content, source_url: input.sourceUrl ?? null,
+      ...(input.status ? { status: input.status } : {}) };
   }
 
   private toEntry(row: KnowledgeRow): KnowledgeEntry {
     return { id: row.id, kind: row.kind, category: row.category, title: row.title,
-      content: row.content, sourceUrl: row.source_url, createdAt: row.created_at, updatedAt: row.updated_at };
+      content: row.content, sourceUrl: row.source_url, status: row.status ?? 'active',
+      version: row.version ?? 1, createdAt: row.created_at, updatedAt: row.updated_at };
   }
 
   private async request(params: URLSearchParams, options: RequestInit = {}): Promise<KnowledgeRow[]> {

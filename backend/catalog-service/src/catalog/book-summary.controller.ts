@@ -2,7 +2,7 @@ import {
   Body, Controller, Get, Header, Param, ParseIntPipe, ParseUUIDPipe, Post, Put, Query, Req, UseGuards,
 } from '@nestjs/common';
 import {
-  BookSummaryListQueryDto, BookSummaryResourceDto, ReviewBookSummaryDto,
+  BookSummaryListQueryDto, BookSummaryResourceDto, RegenerateBookSummaryDto, ReviewBookSummaryDto,
 } from './book-summary.dto';
 import { BookSummaryService } from './book-summary.service';
 import { AuthenticatedUserGuard, AuthenticatedUserRequest } from '../shared/authenticated-user.guard';
@@ -52,5 +52,15 @@ export class LibrarianBookSummaryController {
     @Req() request: LibrarianRequest,
   ) {
     return this.summaries.reviewSummary(id, request.librarianUser.id, input);
+  }
+
+  @Post(':id/regenerate')
+  @Header('Cache-Control', 'no-store')
+  regenerate(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: RegenerateBookSummaryDto,
+    @Req() request: LibrarianRequest,
+  ) {
+    return this.summaries.regenerateSummary(id, request.librarianUser.id, input);
   }
 }

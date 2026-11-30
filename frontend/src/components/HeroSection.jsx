@@ -1,4 +1,4 @@
-import { FiArrowRight } from 'react-icons/fi';
+import { FiArrowRight, FiBookOpen } from 'react-icons/fi';
 import { Link } from 'react-router-dom';
 
 export default function HeroSection() {
@@ -13,6 +13,12 @@ export default function HeroSection() {
         />
         {/* Gradient Overlay */}
         <div className="absolute inset-0 bg-gradient-to-r from-navy-500/90 via-navy-500/70 to-navy-500/30"></div>
+      </div>
+
+      <div className="pointer-events-none absolute right-[10%] top-1/2 hidden -translate-y-1/2 lg:block" aria-hidden="true">
+        <div className="grid h-72 w-72 place-items-center rounded-full border border-gold-300/25 bg-white/[0.03] shadow-[0_0_0_24px_rgba(242,181,26,0.04)]">
+          <FiBookOpen className="h-44 w-44 text-gold-300/55" strokeWidth={0.8} />
+        </div>
       </div>
 
       {/* Content */}

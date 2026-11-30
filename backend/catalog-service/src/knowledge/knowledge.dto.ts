@@ -20,6 +20,9 @@ export class KnowledgeWriteDto {
   @IsOptional() @IsString() @MaxLength(2000)
   @IsUrl({ protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
   sourceUrl?: string | null;
+
+  @IsOptional() @IsIn(['draft', 'active'])
+  status?: 'draft' | 'active';
 }
 
 export class KnowledgeUpdateDto extends KnowledgeWriteDto {

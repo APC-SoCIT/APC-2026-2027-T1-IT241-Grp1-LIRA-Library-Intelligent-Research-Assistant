@@ -12,8 +12,9 @@ import { getCatalogProfileRole, listCatalogBooks, searchCatalogBooks } from '../
 import { adaptCatalogBook } from '../utils/catalogCategories';
 import { catalogLanguages, translate } from '../i18n/catalogTranslations';
 import { signOut } from '../services/authService';
+import { demoCatalogBooks } from '../services/catalogDemoData';
 
-export default function OpacPage({ user, bookId }) {
+export default function OpacPage({ user, bookId, demoMode = false }) {
   const [books, setBooks] = useState([]);
   const [catalogBooks, setCatalogBooks] = useState([]);
   const [catalogError, setCatalogError] = useState('');
@@ -78,12 +79,21 @@ export default function OpacPage({ user, bookId }) {
       ...current,
       views: [view, ...current.views.filter((item) => item.book_id !== book.id)],
     }));
-    recordCatalogBookView(book).catch((error) => {
-      setBookmarkMessage(error.message || 'Could not save this book view for recommendations.');
-    });
+    if (!demoMode) {
+      recordCatalogBookView(book).catch((error) => {
+        setBookmarkMessage(error.message || 'Could not save this book view for recommendations.');
+      });
+    }
   };
 
   useEffect(() => {
+    if (demoMode) {
+      const catalog = demoCatalogBooks.map(adaptCatalogBook);
+      setBooks(catalog);
+      setCatalogBooks(catalog);
+      setIsLoadingCatalog(false);
+      return undefined;
+    }
     let isCurrent = true;
     listCatalogBooks()
       .then((items) => {
@@ -95,12 +105,12 @@ export default function OpacPage({ user, bookId }) {
       .catch((error) => { if (isCurrent) setCatalogError(error.message || 'Could not load the library catalog.'); })
       .finally(() => { if (isCurrent) setIsLoadingCatalog(false); });
     return () => { isCurrent = false; };
-  }, []);
+  }, [demoMode]);
 
   useEffect(() => {
     let isCurrent = true;
     setStudentSchool(user?.user_metadata?.school || user?.user_metadata?.course || '');
-    if (!user) return () => { isCurrent = false; };
+    if (demoMode || !user) return () => { isCurrent = false; };
     getStudentProfile()
       .then((profile) => {
         if (isCurrent) {
@@ -110,15 +120,16 @@ export default function OpacPage({ user, bookId }) {
       })
       .catch(() => {});
     return () => { isCurrent = false; };
-  }, [user]);
+  }, [demoMode, user]);
 
   useEffect(() => {
+    if (demoMode) return undefined;
     let isCurrent = true;
     getCatalogProfileRole()
       .then((role) => { if (isCurrent) setIsLibrarian(role === 'librarian'); })
       .catch(() => { if (isCurrent) setIsLibrarian(false); });
     return () => { isCurrent = false; };
-  }, [user]);
+  }, [demoMode, user]);
 
   useEffect(() => {
     const selected = books.find((book) => String(book.id) === String(bookId));
@@ -126,16 +137,20 @@ export default function OpacPage({ user, bookId }) {
   }, [bookId, books]);
 
   useEffect(() => {
+    if (demoMode) return undefined;
     listBookmarks()
       .then((items) => setBookmarks(items))
       .catch(() => setBookmarks([]));
-  }, []);
+    return undefined;
+  }, [demoMode]);
 
   useEffect(() => {
+    if (demoMode) return undefined;
     getCatalogRecommendationHistory()
       .then((history) => setRecommendationHistory(history))
       .catch((error) => setBookmarkMessage(error.message || t('activityHistoryError')));
-  }, []);
+    return undefined;
+  }, [demoMode]);
 
   const handleLanguageChange = (nextLanguage) => {
     setLanguage(nextLanguage);
@@ -156,7 +171,7 @@ export default function OpacPage({ user, bookId }) {
 
   const handleShowBookmarks = async () => {
     setShowBookmarks((visible) => !visible);
-    if (!showBookmarks) {
+    if (!demoMode && !showBookmarks) {
       try {
         setBookmarks(await listBookmarks());
         setBookmarkMessage('');
@@ -167,6 +182,14 @@ export default function OpacPage({ user, bookId }) {
   };
 
   const handleSaveBookmark = async (book) => {
+    if (demoMode) {
+      const existing = bookmarks.some((item) => item.book_id === book.id);
+      setBookmarks((current) => existing
+        ? current.filter((item) => item.book_id !== book.id)
+        : [{ book_id: book.id, title: book.title, author: book.author }, ...current]);
+      setBookmarkMessage(existing ? `Removed “${book.title}” from this demo list.` : `Saved “${book.title}” to this demo list.`);
+      return;
+    }
     try {
       const alreadySaved = bookmarks.some((item) => item.book_id === book.id);
       if (alreadySaved) {
@@ -194,15 +217,25 @@ export default function OpacPage({ user, bookId }) {
           ...current,
           searches: [{ query, created_at: new Date().toISOString() }, ...current.searches],
         }));
-        try {
+        if (!demoMode) try {
           await recordCatalogSearch(query);
         } catch (error) {
           setBookmarkMessage(`${t('searchHistorySavedError')} ${error.message || ''}`.trim());
         }
       }
-      const results = query
-        ? await searchCatalogBooks(query, searchMode)
-        : await listCatalogBooks();
+      const results = demoMode
+        ? demoCatalogBooks.filter((book) => !query || [
+          book.title,
+          book.author,
+          book.publisher,
+          book.publicationYear,
+          book.isbn,
+          ...(book.categories || []),
+          ...(book.subjects || []),
+        ].some((value) => String(value || '').toLowerCase().includes(query.toLowerCase())))
+        : query
+          ? await searchCatalogBooks(query, searchMode)
+          : await listCatalogBooks();
       setBooks(results.map(adaptCatalogBook));
     } catch (error) {
       setCatalogError(error.message || 'Could not search the library catalog.');
@@ -214,6 +247,7 @@ export default function OpacPage({ user, bookId }) {
   return (
     <div className="min-h-screen bg-[#F4F7FB] font-sans">
       {/* Top Navbar */}
+      {demoMode && <aside className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm font-medium text-amber-950" role="note">Catalog demo: sample books only. Search and saved books are temporary and do not connect to Koha or an account.</aside>}
       <nav className="bg-white border-b border-gray-200 px-4 py-2 flex justify-between items-center text-sm text-[#003A70]">
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-4">
@@ -221,12 +255,12 @@ export default function OpacPage({ user, bookId }) {
               <FiHome className="w-4 h-4" aria-hidden="true" /> Home
             </button>
             <button type="button" onClick={() => { handleShowBookmarks(); }} className="flex items-center gap-1 hover:text-navy-600 transition-colors">
-              <FiList className="w-4 h-4" /> {t('lists')} <FiChevronDown className="w-3 h-3" />
+              <FiList className="w-4 h-4" /> {demoMode ? 'Demo list' : t('lists')} <FiChevronDown className="w-3 h-3" />
             </button>
           </div>
         </div>
         <div className="flex items-center gap-4">
-          <div className="relative" ref={accountMenuRef}>
+          {demoMode ? <button type="button" onClick={() => navigate('/')} className="rounded-md border border-[#dce3ec] px-3 py-1.5 font-semibold hover:bg-slate-50">Exit demo</button> : <div className="relative" ref={accountMenuRef}>
             <button type="button" onClick={() => setShowAccountMenu((visible) => !visible)} aria-haspopup="menu" aria-expanded={showAccountMenu} className="flex items-center gap-1 font-semibold text-[#003A70] transition-colors hover:text-navy-700">
               <FiUser className="w-4 h-4" aria-hidden="true" /> {t('welcome')}, {displayFirstName} <FiChevronDown className={`h-3 w-3 transition-transform ${showAccountMenu ? 'rotate-180' : ''}`} aria-hidden="true" />
             </button>
@@ -235,7 +269,7 @@ export default function OpacPage({ user, bookId }) {
               {isLibrarian && <button type="button" role="menuitem" onClick={() => { setShowAccountMenu(false); navigate('/catalog/librarian'); }}><FiBookOpen aria-hidden="true" /> Librarian side</button>}
               <button type="button" role="menuitem" onClick={handleSignOut} disabled={isSigningOut}><FiLogOut aria-hidden="true" /> {isSigningOut ? 'Signing out...' : 'Sign out'}</button>
             </div>}
-          </div>
+          </div>}
           <label className="flex items-center gap-1.5 rounded-md border border-slate-200 px-2 py-1 hover:border-navy-400">
             <FiGlobe className="h-4 w-4" aria-hidden="true" />
             <span className="sr-only">{t('language')}</span>
@@ -262,11 +296,11 @@ export default function OpacPage({ user, bookId }) {
           {bookmarks.length === 0 ? <p className="text-sm text-gray-500">No saved books yet.</p> : <ul className="space-y-3">
             {bookmarks.slice(0, 5).map((bookmark) => <li key={bookmark.book_id} className="text-sm"><button type="button" onClick={() => navigate(`/catalog?book=${bookmark.book_id}`)} className="text-left hover:underline"><strong className="block text-[#003A70]">{bookmark.title}</strong><span className="text-xs text-gray-500">{bookmark.author || 'Unknown author'}</span></button></li>)}
           </ul>}
-          <button type="button" onClick={() => navigate('/catalog/lists')} className="mt-4 w-full border-t border-gray-200 pt-3 text-left text-sm font-semibold text-navy-700 hover:underline">View all {bookmarks.length} saved books</button>
+          {!demoMode && <button type="button" onClick={() => navigate('/catalog/lists')} className="mt-4 w-full border-t border-gray-200 pt-3 text-left text-sm font-semibold text-navy-700 hover:underline">View all {bookmarks.length} saved books</button>}
         </aside>
       )}
       {bookmarkMessage && <div className="fixed bottom-8 left-1/2 z-50 -translate-x-1/2 bg-[#003A70] px-4 py-2 text-sm text-white shadow-lg">{bookmarkMessage}</div>}
-      {bookmarkTarget && <ReadingListPicker
+      {!demoMode && bookmarkTarget && <ReadingListPicker
         book={bookmarkTarget}
         onClose={() => setBookmarkTarget(null)}
         onSaved={(bookmark, listName) => {
@@ -275,7 +309,7 @@ export default function OpacPage({ user, bookId }) {
           setBookmarkTarget(null);
         }}
       />}
-      {showProfileSettings && <ProfileSettingsDialog
+      {!demoMode && showProfileSettings && <ProfileSettingsDialog
         user={user}
         onClose={() => setShowProfileSettings(false)}
         onUpdated={(profile) => {
@@ -343,7 +377,7 @@ export default function OpacPage({ user, bookId }) {
               {selectedBook ? (
                 <BookDetail book={selectedBook} language={language} onBack={() => setSelectedBook(null)} onSaveBookmark={handleSaveBookmark} isBookmarked={bookmarks.some((item) => item.book_id === selectedBook.id)} />
               ) : (
-                <OpacSearchResults books={books} query={searchQuery} language={language} sourceFilter={sourceFilter} onSourceFilterChange={setSourceFilter} onSelectBook={handleSelectBook} onSaveBookmark={handleSaveBookmark} isBookmarked={(book) => bookmarks.some((item) => item.book_id === book.id)} />
+                <OpacSearchResults books={books} query={searchQuery} language={language} sourceFilter={sourceFilter} onSourceFilterChange={setSourceFilter} onSelectBook={handleSelectBook} onSaveBookmark={handleSaveBookmark} isBookmarked={(book) => bookmarks.some((item) => item.book_id === book.id)} demoMode={demoMode} />
               )}
             </div>
             {!selectedBook && showRecommendations && <aside id="catalog-recommendations-panel" className="catalog-recommendations-rail" aria-label={t('recommendations')}>
@@ -362,7 +396,7 @@ export default function OpacPage({ user, bookId }) {
         )}
       </main>
       
-      <ChatbotPlaceholder language={language} currentBook={selectedBook} books={catalogBooks} user={user} />
+      <ChatbotPlaceholder language={language} currentBook={selectedBook} books={catalogBooks} user={demoMode ? null : user} />
     </div>
   );
 }

@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { FiArrowLeft, FiFileText, FiLogOut, FiPlus, FiRefreshCw, FiSave, FiSearch } from 'react-icons/fi'
+import { FiArrowLeft, FiFileText, FiLogOut, FiPlus, FiRefreshCw, FiSave, FiSearch, FiTrash2 } from 'react-icons/fi'
 import LibrarianNavigation from '../components/admin/LibrarianNavigation'
 import { useAuth } from '../hooks/useAuth'
 import { signOut } from '../services/authService'
 import { getCatalogProfileRole } from '../services/catalogService'
-import { createKnowledgeEntry, listKnowledgeEntries, updateKnowledgeEntry } from '../services/knowledgeService'
+import { createKnowledgeEntry, deleteKnowledgeEntry, listKnowledgeEntries, updateKnowledgeEntry } from '../services/knowledgeService'
 import './librarianKnowledge.css'
 
 const categories = { hours: 'Library hours', services: 'Services', rules: 'Rules & policies', contact: 'Contact information' }
-const emptyForm = { kind: 'faq', category: 'hours', title: '', content: '', sourceUrl: '' }
-const entryForm = (entry) => entry ? { kind: entry.kind, category: entry.category, title: entry.title, content: entry.content, sourceUrl: entry.sourceUrl || '' } : { ...emptyForm }
+const emptyForm = { kind: 'faq', category: 'hours', title: '', content: '', sourceUrl: '', status: 'active' }
+const entryForm = (entry) => entry ? { kind: entry.kind, category: entry.category, title: entry.title, content: entry.content, sourceUrl: entry.sourceUrl || '', status: entry.status || 'active' } : { ...emptyForm }
 const updatedLabel = (value) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 
 export default function LibrarianKnowledgePage() {
@@ -113,6 +113,22 @@ export default function LibrarianKnowledgePage() {
 
   function change(field, value) { setForm((current) => ({ ...current, [field]: value })) }
 
+  async function removeSelected() {
+    if (!selected || saving || loadState !== 'ready') return
+    if (!window.confirm(`Delete “${selected.title}”? This cannot be undone.`)) return
+    const requestUser = userId
+    setSaving(true); setStatus(null)
+    try {
+      await deleteKnowledgeEntry(selected.id)
+      if (currentUser.current !== requestUser) return
+      setEntries((current) => current.filter((entry) => entry.id !== selected.id))
+      setSelected(null); setForm({ ...emptyForm })
+      setStatus({ type: 'success', message: 'Entry deleted.' })
+    } catch (error) {
+      if (currentUser.current === requestUser) setStatus({ type: 'error', message: error.message || 'Could not delete the entry.' })
+    } finally { if (currentUser.current === requestUser) setSaving(false) }
+  }
+
   if (authLoading || (session && role === undefined)) return <main className="librarian-page"><section className="knowledge-access" role="status">Checking librarian access…</section></main>
   if (!configured || !session || role !== 'librarian') return (
     <main className="librarian-page"><section className="knowledge-access">
@@ -155,8 +171,8 @@ export default function LibrarianKnowledgePage() {
               : loadState === 'error' ? <div className="knowledge-empty"><p>Entries could not be loaded.</p><button type="button" onClick={reloadEntries}>Try again</button></div>
                 : filtered.length ? filtered.map((entry) => (
                   <button key={entry.id} type="button" className={`knowledge-entry${selected?.id === entry.id ? ' selected' : ''}`} aria-pressed={selected?.id === entry.id} disabled={saving} onClick={() => choose(entry)}>
-                    <span className="knowledge-entry-meta"><span className="knowledge-kind">{entry.kind === 'faq' ? 'FAQ' : 'Policy'}</span>{categories[entry.category]}</span>
-                    <strong>{entry.title}</strong><span className="knowledge-excerpt">{entry.content}</span><small>Updated {updatedLabel(entry.updatedAt)}</small>
+                    <span className="knowledge-entry-meta"><span className="knowledge-kind">{entry.kind === 'faq' ? 'FAQ' : 'Policy'}</span>{categories[entry.category]}{entry.status === 'draft' ? ' · Draft' : ''}</span>
+                    <strong>{entry.title}</strong><span className="knowledge-excerpt">{entry.content}</span><small>v{entry.version || 1} · Updated {updatedLabel(entry.updatedAt)}</small>
                   </button>
                 )) : <div className="knowledge-empty"><FiFileText aria-hidden="true" /><p>{entries.length ? 'No entries match your filters.' : 'Build your library’s knowledge.'}</p><span>{entries.length ? 'Try a different search or category.' : 'Add your first FAQ or policy to get started.'}</span></div>}
           </div>
@@ -168,12 +184,13 @@ export default function LibrarianKnowledgePage() {
               <div className="knowledge-form-row">
                 <label>Entry type<select value={form.kind} onChange={(event) => change('kind', event.target.value)}><option value="faq">Frequently asked question</option><option value="policy">Library policy</option></select></label>
                 <label>Category<select value={form.category} onChange={(event) => change('category', event.target.value)}>{Object.entries(categories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                <label>Status<select value={form.status} onChange={(event) => change('status', event.target.value)}><option value="active">Active (visible to chatbot)</option><option value="draft">Draft (hidden from chatbot)</option></select></label>
               </div>
               <label>{form.kind === 'faq' ? 'Question' : 'Policy title'}<input required maxLength={200} value={form.title} onChange={(event) => change('title', event.target.value)} placeholder={form.kind === 'faq' ? 'What would a library user ask?' : 'Give this policy a clear title'} /></label>
               <label>{form.kind === 'faq' ? 'Approved answer' : 'Policy content'}<textarea required rows={12} maxLength={10000} value={form.content} onChange={(event) => change('content', event.target.value)} placeholder="Write the approved library information here…" /><span className="knowledge-field-help">Use plain text. Include the details a library user needs.<span>{form.content.length.toLocaleString()} / 10,000</span></span></label>
               <label>Source link <span className="knowledge-optional">Optional</span><input type="url" maxLength={2000} pattern="https?://.*" value={form.sourceUrl} onChange={(event) => change('sourceUrl', event.target.value)} placeholder="https://…" /><span className="knowledge-field-help">Link to the approved library source, if available.</span></label>
             </fieldset>
-            <div className="knowledge-editor-footer"><span>{saving ? 'Saving entry…' : selected ? `Last saved ${updatedLabel(selected.updatedAt)}` : 'Add approved information, then save your entry.'}</span><button type="submit" disabled={saving || loadState !== 'ready' || !dirty}><FiSave aria-hidden="true" />{saving ? 'Saving…' : selected ? 'Save changes' : 'Create entry'}</button></div>
+            <div className="knowledge-editor-footer"><span>{saving ? 'Saving entry…' : selected ? `Version ${selected.version || 1} · Last saved ${updatedLabel(selected.updatedAt)}` : 'Add approved information, then save your entry.'}</span><div className="flex flex-wrap gap-2">{selected && <button type="button" onClick={removeSelected} disabled={saving || loadState !== 'ready'} className="inline-flex items-center gap-2 rounded-lg border border-red-300 bg-white px-4 py-2 font-semibold text-red-700 disabled:opacity-50"><FiTrash2 aria-hidden="true" /> Delete</button>}<button type="submit" disabled={saving || loadState !== 'ready' || !dirty}><FiSave aria-hidden="true" />{saving ? 'Saving…' : selected ? 'Save changes' : 'Create entry'}</button></div></div>
           </form>
         </section>
       </div>

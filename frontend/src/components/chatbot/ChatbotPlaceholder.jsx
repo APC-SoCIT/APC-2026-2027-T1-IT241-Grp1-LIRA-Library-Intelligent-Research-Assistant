@@ -310,14 +310,14 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
               const verification = summary.status === 'approved'
                 ? t('chatbotSummaryVerified')
                 : t('chatbotSummaryPending')
-              if (summary.status !== 'approved') {
-                content = `${verification} The summary will be available after librarian approval.`
+              if (!summary.summary && !summary.synopsis) {
+                content = `${verification} The summary is not available yet.`
               } else {
-                const full = summary.summary || ''
-                const fallbackBrief = full.match(/^.{1,220}?[.!?](?:\s|$)/s)?.[0]?.trim() || full.slice(0, 180)
-                content = `${verification}\n\n${summary.briefSummary || fallbackBrief}`
+                const full = summary.summary || summary.synopsis || ''
+                const lead = summary.synopsis || full.match(/^.{1,220}?[.!?](?:\s|$)/s)?.[0]?.trim() || full.slice(0, 180)
+                content = `${verification}\n\n${lead}`
                 summaryMessage = {
-                  details: full !== (summary.briefSummary || fallbackBrief) ? full : '',
+                  details: full && full !== lead ? full : '',
                   feedbackId: summary.id,
                   feedbackSource: 'summary',
                 }

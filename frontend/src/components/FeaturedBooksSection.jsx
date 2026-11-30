@@ -1,6 +1,6 @@
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Navigation, Pagination } from 'swiper/modules';
-import { FiArrowRight } from 'react-icons/fi';
+import { FiArrowRight, FiBookOpen } from 'react-icons/fi';
 import 'swiper/css';
 import 'swiper/css/navigation';
 import 'swiper/css/pagination';
@@ -20,7 +20,11 @@ export default function FeaturedBooksSection({ books = [] }) {
           <p className="text-gray-500 text-lg mb-4">
             Explore popular titles in our collection
           </p>
-          <div className="w-16 h-1 bg-navy-500 rounded-full mx-auto"></div>
+          <div className="flex items-center justify-center gap-2 text-gold-600">
+            <span className="h-px w-10 bg-gold-500/70" aria-hidden="true" />
+            <FiBookOpen className="h-5 w-5" aria-hidden="true" />
+            <span className="h-px w-10 bg-gold-500/70" aria-hidden="true" />
+          </div>
         </div>
 
         {/* Book Carousel */}
@@ -42,7 +46,7 @@ export default function FeaturedBooksSection({ books = [] }) {
           {books.map((book) => (
             <SwiperSlide key={book.id}>
               {({ isActive }) => (
-                <div className={`bg-white rounded-xl overflow-hidden transition-all duration-300 ${
+                <div className={`bg-white rounded-xl overflow-hidden border-b-2 border-b-gold-500/70 transition-all duration-300 ${
                   isActive
                     ? 'border-2 border-gold-500 shadow-xl scale-[1.02]'
                     : 'border border-gray-100 shadow-md hover:shadow-lg'

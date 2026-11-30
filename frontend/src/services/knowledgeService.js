@@ -22,3 +22,9 @@ export function updateKnowledgeEntry(id, entry, expectedUpdatedAt) {
     body: JSON.stringify({ ...entry, expectedUpdatedAt }),
   })
 }
+
+export function deleteKnowledgeEntry(id) {
+  return authenticatedLiraRequest(`/knowledge/entries/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}

@@ -34,7 +34,22 @@ export class ReviewBookSummaryDto {
   @IsString()
   @MinLength(1)
   @MaxLength(1200)
-  briefSummary?: string;
+  synopsis?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() || null : value)
+  @IsString()
+  @MaxLength(2000)
+  reviewerNote?: string | null;
+
+  @IsISO8601({ strict: true })
+  expectedUpdatedAt!: string;
+}
+
+export class RegenerateBookSummaryDto {
+  @IsOptional()
+  @IsIn(['both', 'synopsis', 'summary'])
+  target?: 'both' | 'synopsis' | 'summary';
 
   @IsOptional()
   @Transform(({ value }) => typeof value === 'string' ? value.trim() || null : value)

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { FiArrowLeft, FiCheck, FiFileText, FiLogOut, FiRefreshCw, FiX } from 'react-icons/fi'
+import { FiArrowLeft, FiCheck, FiExternalLink, FiFileText, FiLogOut, FiRefreshCw, FiX } from 'react-icons/fi'
 import LibrarianNavigation from '../components/admin/LibrarianNavigation'
 import { useAuth } from '../hooks/useAuth'
 import { signOut } from '../services/authService'
-import { getCatalogProfileRole, listBookSummaries, reviewBookSummary } from '../services/catalogService'
+import { getCatalogProfileRole, listBookSummaries, regenerateBookSummary, reviewBookSummary } from '../services/catalogService'
 
 const updatedLabel = (value) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 const statusFilters = [
@@ -29,14 +29,15 @@ export default function LibrarianBookSummariesPage() {
   const [filter, setFilter] = useState('pending_review')
   const [selectedId, setSelectedId] = useState('')
   const [draft, setDraft] = useState('')
-  const [briefDraft, setBriefDraft] = useState('')
+  const [synopsisDraft, setSynopsisDraft] = useState('')
   const [reviewerNote, setReviewerNote] = useState('')
+  const [promptTarget, setPromptTarget] = useState('both')
   const [loadState, setLoadState] = useState('loading')
   const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState(null)
   const [reloadKey, setReloadKey] = useState(0)
   const selected = summaries.find((summary) => summary.id === selectedId)
-  const dirty = Boolean(selected && (draft !== (selected.summary || '') || briefDraft !== (selected.briefSummary || '') || reviewerNote !== (selected.reviewerNote || '')))
+  const dirty = Boolean(selected && (draft !== (selected.summary || '') || synopsisDraft !== (selected.synopsis || '') || reviewerNote !== (selected.reviewerNote || '')))
 
   useEffect(() => {
     let active = true
@@ -45,7 +46,7 @@ export default function LibrarianBookSummariesPage() {
     setSummaries([])
     setSelectedId('')
     setDraft('')
-    setBriefDraft('')
+    setSynopsisDraft('')
     setReviewerNote('')
     setLoadState('loading')
     if (!userId) return () => { active = false }
@@ -69,7 +70,7 @@ export default function LibrarianBookSummariesPage() {
         setSummaries(items)
         setSelectedId(items[0]?.id || '')
         setDraft(items[0]?.summary || '')
-        setBriefDraft(items[0]?.briefSummary || '')
+        setSynopsisDraft(items[0]?.synopsis || '')
         setLoadState('ready')
       } catch (error) {
         if (!active) return
@@ -89,7 +90,7 @@ export default function LibrarianBookSummariesPage() {
     if (!mayLeave()) return
     setSelectedId(summary.id)
     setDraft(summary.summary || '')
-    setBriefDraft(summary.briefSummary || '')
+    setSynopsisDraft(summary.synopsis || '')
     setReviewerNote('')
     setStatus(null)
   }
@@ -106,7 +107,7 @@ export default function LibrarianBookSummariesPage() {
   }
 
   async function submitReview(action) {
-    if (!selected || saving || (action === 'approve' && (!draft.trim() || !briefDraft.trim()))) return
+    if (!selected || saving || (action === 'approve' && !draft.trim())) return
     const requestUser = userId
     setSaving(true)
     setStatus(null)
@@ -114,7 +115,7 @@ export default function LibrarianBookSummariesPage() {
       const reviewed = await reviewBookSummary(selected.id, {
         action,
         ...(draft.trim() ? { summary: draft.trim() } : {}),
-        ...(briefDraft.trim() ? { briefSummary: briefDraft.trim() } : {}),
+        ...(synopsisDraft.trim() ? { synopsis: synopsisDraft.trim() } : {}),
         reviewerNote: reviewerNote.trim() || null,
         expectedUpdatedAt: selected.updatedAt,
       })
@@ -126,12 +127,38 @@ export default function LibrarianBookSummariesPage() {
       setSummaries(remaining)
       setSelectedId(next?.id || '')
       setDraft(next?.summary || '')
-      setBriefDraft(next?.briefSummary || '')
+      setSynopsisDraft(next?.synopsis || '')
       setReviewerNote('')
       setStatus({ type: 'success', message: action === 'approve' ? 'Summary approved and published.' : 'Summary rejected.' })
     } catch (error) {
       if (currentUser.current === requestUser) {
         setStatus({ type: 'error', message: error.message || 'Could not save this review.', conflict: error.status === 409 })
+      }
+    } finally {
+      if (currentUser.current === requestUser) setSaving(false)
+    }
+  }
+
+  async function promptAgain() {
+    if (!selected || saving) return
+    const requestUser = userId
+    setSaving(true)
+    setStatus(null)
+    try {
+      const regenerated = await regenerateBookSummary(selected.id, {
+        target: promptTarget,
+        reviewerNote: reviewerNote.trim() || null,
+        expectedUpdatedAt: selected.updatedAt,
+      })
+      if (currentUser.current !== requestUser) return
+      setSummaries((current) => current.map((summary) => summary.id === selected.id ? regenerated : summary))
+      setDraft(regenerated?.summary || '')
+      setSynopsisDraft(regenerated?.synopsis || '')
+      setReviewerNote('')
+      setStatus({ type: 'success', message: 'Summary regenerated.' })
+    } catch (error) {
+      if (currentUser.current === requestUser) {
+        setStatus({ type: 'error', message: error.message || 'Could not regenerate this summary.', conflict: error.status === 409 })
       }
     } finally {
       if (currentUser.current === requestUser) setSaving(false)
@@ -210,32 +237,57 @@ export default function LibrarianBookSummariesPage() {
             <dl className="mb-5 grid gap-2 rounded-xl bg-[#f4f8fd] p-4 text-sm sm:grid-cols-2">
               <div><dt className="font-semibold text-slate-600">Catalog record ID</dt><dd><code>{selected.bookId}</code></dd></div>
               <div><dt className="font-semibold text-slate-600">Summary UID</dt><dd><code>{selected.id}</code></dd></div>
-              <div className="sm:col-span-2"><dt className="font-semibold text-slate-600">Resource UID</dt><dd><code title={selected.resourceId}>{selected.resourceId.slice(0, 16)}…</code></dd></div>
+              <div><dt className="font-semibold text-slate-600">Resource UID</dt><dd><code title={selected.resourceId}>{selected.resourceId.slice(0, 16)}…</code></dd></div>
+              <div className="flex items-end justify-start sm:justify-end">
+                <a
+                  href={`/catalog/read/${encodeURIComponent(selected.bookId)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#004B87] bg-white px-3 py-1.5 text-xs font-semibold text-[#004B87] transition-colors hover:bg-[#e8f0fa]"
+                >
+                  <FiExternalLink aria-hidden="true" /> Open e-book in new tab
+                </a>
+              </div>
             </dl>
             {selected.status === 'pending_review' ? <form onSubmit={(event) => { event.preventDefault(); submitReview('approve') }}>
             <fieldset disabled={saving || loadState !== 'ready'} className="space-y-4">
-              <label className="block text-sm font-semibold text-slate-700">TL;DR <span className="font-normal text-slate-500">Shown first to students after approval</span>
-                <textarea required minLength={1} maxLength={1200} rows={4} value={briefDraft} onChange={(event) => setBriefDraft(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal leading-6 text-slate-800 focus:border-[#004B87] focus:outline-none focus:ring-2 focus:ring-blue-100" />
+              <label className="block text-sm font-semibold text-slate-700">Short synopsis <span className="font-normal text-slate-500">Shown when students switch to Short synopsis</span>
+                <textarea maxLength={1200} rows={4} value={synopsisDraft} onChange={(event) => setSynopsisDraft(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal leading-6 text-slate-800 focus:border-[#004B87] focus:outline-none focus:ring-2 focus:ring-blue-100" />
               </label>
-              <label className="block text-sm font-semibold text-slate-700">Summary
+              <label className="block text-sm font-semibold text-slate-700">Full summary
                 <textarea required minLength={1} maxLength={30000} rows={16} value={draft} onChange={(event) => setDraft(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal leading-6 text-slate-800 focus:border-[#004B87] focus:outline-none focus:ring-2 focus:ring-blue-100" />
               </label>
-              <label className="block text-sm font-semibold text-slate-700">Reviewer note <span className="font-normal text-slate-500">Optional</span>
-                <textarea maxLength={2000} rows={3} value={reviewerNote} onChange={(event) => setReviewerNote(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal text-slate-800 focus:border-[#004B87] focus:outline-none focus:ring-2 focus:ring-blue-100" />
+              <label className="block text-sm font-semibold text-slate-700">Reviewer note <span className="font-normal text-slate-500">Optional — also used as instructions when clicking Prompt again</span>
+                <textarea maxLength={2000} rows={3} value={reviewerNote} onChange={(event) => setReviewerNote(event.target.value)} placeholder="Add revision instructions for the AI or a note for this review…" className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal text-slate-800 focus:border-[#004B87] focus:outline-none focus:ring-2 focus:ring-blue-100" />
               </label>
             </fieldset>
             <div className="knowledge-editor-footer">
               <span>Generated {updatedLabel(selected.generatedAt)}</span>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                  <span>Prompt target:</span>
+                  <select
+                    value={promptTarget}
+                    onChange={(event) => setPromptTarget(event.target.value)}
+                    disabled={saving}
+                    aria-label="Prompt target"
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 focus:border-[#004B87] focus:outline-none"
+                  >
+                    <option value="both">Both synopsis &amp; summary</option>
+                    <option value="synopsis">Synopsis only</option>
+                    <option value="summary">Full summary only</option>
+                  </select>
+                </label>
+                <button type="button" disabled={saving} onClick={promptAgain} className="inline-flex items-center gap-2 rounded-lg border border-[#004B87] bg-white px-4 py-2 font-semibold text-[#004B87] hover:bg-[#e8f0fa] disabled:opacity-50"><FiRefreshCw aria-hidden="true" /> {saving ? 'Working…' : 'Prompt again'}</button>
                 <button type="button" disabled={saving} onClick={() => submitReview('reject')} className="inline-flex items-center gap-2 rounded-lg border border-red-300 bg-white px-4 py-2 font-semibold text-red-700 disabled:opacity-50"><FiX aria-hidden="true" /> Reject</button>
-                <button type="submit" disabled={saving || !draft.trim() || !briefDraft.trim()} className="inline-flex items-center gap-2 rounded-lg bg-[#004B87] px-4 py-2 font-semibold text-white disabled:opacity-50"><FiCheck aria-hidden="true" /> {saving ? 'Saving…' : 'Save & approve'}</button>
+                <button type="submit" disabled={saving || !draft.trim()} className="inline-flex items-center gap-2 rounded-lg bg-[#004B87] px-4 py-2 font-semibold text-white disabled:opacity-50"><FiCheck aria-hidden="true" /> {saving ? 'Saving…' : 'Save & approve'}</button>
               </div>
             </div>
             </form> : <section className="space-y-3">
               <p className="text-sm text-slate-600">Generated {updatedLabel(selected.generatedAt)}{selected.reviewedAt ? ` · reviewed ${updatedLabel(selected.reviewedAt)}` : ''}</p>
-              {selected.briefSummary && <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-800"><strong>TL;DR</strong><p className="mt-2 whitespace-pre-line">{selected.briefSummary}</p></div>}
+              {selected.synopsis && <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-800"><strong>Short synopsis</strong><p className="mt-2 whitespace-pre-line">{selected.synopsis}</p></div>}
               {selected.summary
-                ? <p className="whitespace-pre-line rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-800">{selected.summary}</p>
+                ? <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-800"><strong>Full summary</strong><p className="mt-2 whitespace-pre-line">{selected.summary}</p></div>
                 : <p className="text-sm text-slate-600">{selected.status === 'generating' ? 'Summary generation is still in progress.' : 'No summary text was saved for this record.'}</p>}
             </section>}
           </div> : <p className="knowledge-empty">{loadState === 'loading' ? 'Loading summaries…' : 'Select a summary record to inspect it.'}</p>}
