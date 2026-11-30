@@ -21,6 +21,7 @@ export interface BookResource {
 
 export interface ResourceContent {
   bytes: Buffer;
+  charset?: string;
   mediaType: string;
   filename: string;
   sourceUrl: string;
@@ -29,6 +30,7 @@ export interface ResourceContent {
 
 export interface ResourceStream {
   stream: Readable;
+  charset?: string;
   signal: AbortSignal;
   mediaType: string;
   filename: string;

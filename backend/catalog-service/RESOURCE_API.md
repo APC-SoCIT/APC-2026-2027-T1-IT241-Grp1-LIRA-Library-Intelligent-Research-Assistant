@@ -1,5 +1,11 @@
 # E-book resources and content
 
+## Gutenberg fallback increment (2026-11-30)
+
+`src/catalog/gutenberg-resources.ts` maps the 61 audited Gutenberg IDs. Mapped HTML/text requests preserve catalog URLs/resource IDs and try Gutenberg, XMission, then OSSPlanet Finland, using bounded attempts and process-local failure cooldowns. `GUTENBERG_MIRROR_FALLBACK=0` disables this; original-source allowlist exclusions remain effective. Mapped reading files are bounded and buffered before delivery so mid-body failures can retry safely. Other resources keep the existing stream path.
+
+The legacy JSON reader decodes source encodings. Only complete Shakespeare may use a 12 MB envelope, capped by the configured transfer limit; large JSON is gzip encoded with a 4 MB encoded-body ceiling. No production settings were changed. Validate the deployed path and rendered reader before rollout. Uploaded attachments and generated cover endpoints are not replaced by mirror mappings.
+
 Every catalog `Book` response now includes `resources: BookResource[]`, including list, detail, new arrivals, keyword/semantic/hybrid search and existing write responses. Empty/missing URLs produce `[]`. Existing fields, including the pipe-separated `url` and controlled local `650 #4` categories, retain their contract.
 
 ```typescript

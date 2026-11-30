@@ -35,6 +35,7 @@ export interface AppConfiguration {
     encryptionKey: string;
   };
   resources: {
+    gutenbergMirrorFallback: boolean;
     opacBaseUrl: string;
     allowedOrigins: string[];
     timeoutMs: number;
@@ -80,6 +81,7 @@ export const configuration = registerAs('app', (): AppConfiguration => ({
     encryptionKey: process.env.CHAT_HISTORY_ENCRYPTION_KEY ?? '',
   },
   resources: {
+    gutenbergMirrorFallback: process.env.GUTENBERG_MIRROR_FALLBACK !== '0',
     opacBaseUrl: process.env.KOHA_OPAC_BASE_URL || defaultOpacUrl(process.env.KOHA_BASE_URL ?? ''),
     allowedOrigins: process.env.EBOOK_ALLOWED_ORIGINS === undefined ? DEFAULT_RESOURCE_ORIGINS
       : process.env.EBOOK_ALLOWED_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean),
@@ -90,6 +92,9 @@ export const configuration = registerAs('app', (): AppConfiguration => ({
 }));
 
 export function validateEnvironment(environment: Record<string, unknown>): Record<string, unknown> {
+  if (!['0', '1'].includes(String(environment.GUTENBERG_MIRROR_FALLBACK ?? '1'))) {
+    throw new Error('GUTENBERG_MIRROR_FALLBACK must be 0 or 1');
+  }
   const required = ['KOHA_BASE_URL', 'KOHA_API_USER', 'KOHA_API_PASSWORD'];
   const missing = required.filter((key) => !String(environment[key] ?? '').trim());
 

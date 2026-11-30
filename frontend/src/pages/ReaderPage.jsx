@@ -13,6 +13,7 @@ import { useAuth } from '../hooks/useAuth'
 import { getCatalogBook, getCatalogBookContent, resolveCatalogAssetUrl } from '../services/catalogService'
 import { listBookmarks, recordCatalogBookView, recordReading, removeBookmark } from '../services/studentLibraryService'
 import { adaptCatalogBook } from '../utils/catalogCategories'
+import { readerImageSources } from '../utils/readerAssets'
 
 function getReadingUrl(book) {
   const attached = book?.resources?.find((resource) => resource.contentUrl && ['html', 'text', 'pdf', 'epub'].includes(resource.format))
@@ -36,7 +37,7 @@ function parseBookElements(html, baseUrl) {
         if (src && baseUrl) {
           try { src = new URL(src, baseUrl).href } catch (e) { /* ignore */ }
         }
-        return { tag, src, alt: element.getAttribute('alt') || '' }
+        return { tag, src: readerImageSources(src)[0] || '', alt: element.getAttribute('alt') || '' }
       }
       return { tag, text: element.textContent?.trim() || '' }
     })
@@ -262,6 +263,8 @@ export default function ReaderPage() {
       return undefined
     }
     let active = true
+    setError('')
+    setParsedElements([])
     getCatalogBookContent(bookId)
       .then(async ({ content, resolvedUrl }) => {
         if (!active) return
@@ -279,7 +282,7 @@ export default function ReaderPage() {
         }
       })
       .catch((requestError) => {
-        if (active) setError('The book content could not be loaded in the page-turn reader. Use the new-tab button to open it directly.')
+        if (active) setError(requestError.message || 'This reading file is temporarily unavailable. Book details and saved summaries are still accessible. Please try again shortly.')
         console.error('Could not load book content:', requestError)
       })
     return () => { active = false }
@@ -321,7 +324,10 @@ export default function ReaderPage() {
         let el
         if (block.tag === 'img') {
           el = document.createElement('img')
-          el.src = block.src
+          const sources = readerImageSources(block.src)
+          let sourceIndex = 0
+          el.src = sources[sourceIndex] || ''
+          el.onerror = () => { if (sourceIndex + 1 < sources.length) el.src = sources[++sourceIndex] }
           el.alt = block.alt || ''
           el.style.cssText = `max-width:100%; max-height:${maxImgHeight}px; object-fit:contain; display:block; margin:1rem auto;`
         } else {
@@ -898,13 +904,20 @@ function PdfPageCanvas({ pdf, pageNumber, onError }) {
   return <div ref={containerRef} className="rdr-pdf-page-content"><canvas ref={canvasRef} className="rdr-pdf-canvas" aria-label={`PDF page ${pageNumber}`} /></div>
 }
 
+function ReaderImage({ src, alt }) {
+  const sources = readerImageSources(src)
+  const [index, setIndex] = useState(0)
+  if (!sources[index]) return <span className="rdr-book-img" role="img" aria-label={alt || 'Illustration unavailable'}>Illustration unavailable</span>
+  return <img src={sources[index]} alt={alt} className="rdr-book-img" onError={() => setIndex(value => value + 1)} />
+}
+
 function PageContent({ blocks = [], searchQuery = '' }) {
   if (!blocks || blocks.length === 0) return null
   return (
     <>
       {blocks.map((block, index) => {
         if (block.tag === 'img') {
-          return <img key={`${block.tag}-${index}`} src={block.src} alt={block.alt} className="rdr-book-img" />
+          return <ReaderImage key={`${block.src}-${index}`} src={block.src} alt={block.alt} />
         }
         
         const Tag = ['h1', 'h2', 'h3', 'h4'].includes(block.tag) ? block.tag : 'p'

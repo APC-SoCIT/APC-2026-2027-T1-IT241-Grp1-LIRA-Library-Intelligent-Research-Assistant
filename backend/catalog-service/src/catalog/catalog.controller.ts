@@ -3,6 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Request, Response } from 'express';
 import { once } from 'node:events';
 import { finished } from 'node:stream/promises';
+import { gzipSync } from 'node:zlib';
 import { ResourceStream } from './resource.types';
 import { CatalogService } from './catalog.service';
 import { CatalogWriteDto } from './dto/catalog-write.dto';
@@ -31,9 +32,18 @@ export class CatalogController {
   }
 
   @Get('books/:id/content')
-  getBookContent(@Param('id', new ParseIntPipe({ errorHttpStatusCode: 400 })) id: number) {
+  async getBookContent(@Param('id', new ParseIntPipe({ errorHttpStatusCode: 400 })) id: number,
+    @Res() response: Response) {
     if (id < 1) throw new BadRequestException('Book ID must be a positive integer');
-    return this.catalog.getBookContent(id);
+    const result = await this.catalog.getBookContent(id);
+    response.setHeader('Cache-Control', 'private, no-store');
+    const json = JSON.stringify(result);
+    if (Buffer.byteLength(json) <= 4_000_000) { response.json(result); return; }
+    const compressed = gzipSync(json);
+    if (compressed.length > 4_000_000) throw new BadRequestException('This reading file is too large for the online reader.');
+    response.setHeader('Content-Type', 'application/json; charset=utf-8');
+    response.setHeader('Content-Encoding', 'gzip');
+    response.send(compressed);
   }
 
   @Get('books/:id/resources/:resourceId/content')
@@ -62,7 +72,8 @@ export class CatalogController {
       content = await this.catalog.getResourceContent(id, resourceId, abort.signal);
       content.stream.once('error', onStreamError);
       content.signal?.addEventListener('abort', onTransferAbort, { once: true });
-      response.setHeader('Content-Type', content.mediaType);
+      const charset = content.charset && /^[a-zA-Z0-9_-]+$/.test(content.charset) ? content.charset : 'utf-8';
+      response.setHeader('Content-Type', content.mediaType.startsWith('text/') ? `${content.mediaType}; charset=${charset}` : content.mediaType);
       response.setHeader('Content-Disposition', `inline; filename="${content.filename}"`);
       if (content.contentLength !== null) response.setHeader('Content-Length', content.contentLength);
       response.setHeader('X-Content-Type-Options', 'nosniff');
