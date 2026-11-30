@@ -1,0 +1,52 @@
+@startuml
+!theme plain
+skinparam componentStyle rectangle
+
+cloud "Microsoft Entra ID" as EntraID
+cloud "OpenRouter API" as OpenRouter
+
+node "Web Client Devices" as WebClients {
+  component "Web Browser\n(Student, Faculty, Librarian)" as WebBrowser
+  component "React/Vite SPA\n(Role-Aware UI)" as WebSPA
+  
+  WebBrowser --> WebSPA : Runs
+}
+
+node "Mobile Client Devices" as MobileClients {
+  component "Mobile OS\n(iOS / Android)" as MobileOS
+  component "Mobile App / PWA\n(Role-Aware UI)" as MobileApp
+  
+  MobileOS --> MobileApp : Runs
+}
+
+node "LIRA Application Server\n(Ubuntu/APC Infrastructure)" as AppServer {
+  component "Backend API Gateway\n(NestJS/TypeScript)\n[Enforces RBAC / Role Resolution]" as APIGateway
+  component "AI/RAG Pipeline\n(Python)" as AILogic
+}
+
+database "LIRA Database Server" as DBNode {
+  component "Supabase PostgreSQL\n(w/ pgvector extension)\n[Stores Profile & Role Mappings]" as Database
+}
+
+node "Koha ILS Server\n(On-Premise)" as KohaNode {
+  component "Library Management System\n(LAMP/LEMP Stack)" as KohaILS
+}
+
+' Authentication flows
+WebSPA --> EntraID : OAuth2/OIDC (Authentication)
+MobileApp --> EntraID : OAuth2/OIDC (Authentication)
+
+' API flows from clients
+WebSPA --> APIGateway : HTTPS (Includes Auth Token for RBAC)
+MobileApp --> APIGateway : HTTPS (Includes Auth Token for RBAC)
+
+' Internal backend flows
+APIGateway --> AILogic : HTTP/Internal
+APIGateway --> Database : SQL/TCP (Retrieves LIRA Role Mappings)
+APIGateway --> KohaILS : REST API (Authorized Librarian CRUD & Catalog Search)
+
+' AI Pipeline external & database flows
+AILogic --> OpenRouter : HTTPS (LLM Prompts)
+AILogic --> Database : SQL/TCP (Vector Search)
+
+@enduml
