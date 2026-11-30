@@ -5,6 +5,7 @@ const patronsApiUrl = catalogApiUrl.replace(/\/api\/catalog$/, '/api/patrons')
 const liraApiUrl = catalogApiUrl.replace(/\/api\/catalog$/, '/api')
 const patronProvisioningByUser = new Map()
 const patronProvisionedUsers = new Set()
+const publicCatalog = createCatalogLoader(request)
 
 export function resolveCatalogAssetUrl(value) {
   if (!value) return ''
@@ -16,6 +17,8 @@ export function resolveCatalogAssetUrl(value) {
 }
 
 import { supabase } from './supabaseClient'
+import { createCatalogLoader } from './catalogLoader'
+import { clearCatalogBrowseState } from './catalogBrowseState'
 
 async function request(path, options = {}, baseUrl = catalogApiUrl) {
   const response = await fetch(`${baseUrl}${path}`, options)
@@ -53,32 +56,33 @@ export function authenticatedLiraRequest(path, options = {}) {
   return authenticatedRequest(path, options, liraApiUrl)
 }
 
-export async function listCatalogBooks() {
-  const books = []
-  for (let page = 1; ; page++) {
-    const payload = await request(`/books?page=${page}&limit=100`)
-    if (!payload.items || payload.items.length === 0) break
-    books.push(...payload.items)
-    if (payload.items.length < 100) break
-  }
-  return books
+export function getCachedCatalog() { return publicCatalog.snapshot('catalog') }
+
+export function listCatalogBooks(options = {}) {
+  return publicCatalog.load('catalog', (page, limit) => `/books?page=${page}&limit=${limit}`, options)
+}
+
+export function listFeaturedBooks(limit = 12) {
+  return publicCatalog.load(`featured:${limit}`, () => `/books?page=1&limit=${encodeURIComponent(limit)}`, { singlePage: true })
 }
 
 export async function listNewArrivalBooks(limit = 12) {
-  const payload = await request(`/new-arrivals?page=1&limit=${encodeURIComponent(limit)}`)
-  return payload.items || []
+  return publicCatalog.load(`arrivals:${limit}`, () => `/new-arrivals?page=1&limit=${encodeURIComponent(limit)}`, { singlePage: true })
 }
 
-export async function searchCatalogBooks(query, mode = 'keyword') {
-  const books = []
-  for (let page = 1; ; page++) {
-    const params = new URLSearchParams({ q: query, mode, page: String(page), limit: '100' })
-    const payload = await request(`/search?${params.toString()}`)
-    if (!payload.items || payload.items.length === 0) break
-    books.push(...payload.items)
-    if (payload.items.length < 100) break
+export function searchCatalogBooks(query, mode = 'keyword', options = {}) {
+  return publicCatalog.load(`search:${mode}:${query.trim()}`, (page, limit) => {
+    const params = new URLSearchParams({ q: query.trim(), mode, page: String(page), limit: String(limit) })
+    return `/search?${params}`
+  }, options)
+}
+
+async function catalogWrite(path, options) {
+  try { return await authenticatedRequest(path, options) }
+  finally {
+    publicCatalog.clear()
+    clearCatalogBrowseState()
   }
-  return books
 }
 
 export async function askLibraryFaq(question, history, language) {
@@ -235,7 +239,7 @@ export async function getCatalogProfileRole() {
 }
 
 export async function createCatalogBook(record) {
-  return authenticatedRequest('/books', {
+  return catalogWrite('/books', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(record),
@@ -243,7 +247,7 @@ export async function createCatalogBook(record) {
 }
 
 export async function updateCatalogBook(id, record) {
-  return authenticatedRequest(`/books/${encodeURIComponent(id)}`, {
+  return catalogWrite(`/books/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(record),
@@ -304,15 +308,15 @@ export function removeKohaBookmark(bookId) {
 export async function uploadCatalogResource(id, file) {
   const form = new FormData()
   form.append('file', file)
-  return authenticatedRequest(`/books/${encodeURIComponent(id)}/resources/upload`, { method: 'POST', body: form })
+  return catalogWrite(`/books/${encodeURIComponent(id)}/resources/upload`, { method: 'POST', body: form })
 }
 
 export async function uploadCatalogCover(id, file) {
   const form = new FormData()
   form.append('file', file)
-  return authenticatedRequest(`/books/${encodeURIComponent(id)}/cover/upload`, { method: 'POST', body: form })
+  return catalogWrite(`/books/${encodeURIComponent(id)}/cover/upload`, { method: 'POST', body: form })
 }
 
 export async function deleteCatalogBook(id) {
-  return authenticatedRequest(`/books/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  return catalogWrite(`/books/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }

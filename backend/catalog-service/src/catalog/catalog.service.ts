@@ -120,7 +120,7 @@ export class CatalogService {
       return this.normalize(await this.koha.createBiblio(this.toKohaRecord(record)));
     } catch (error: unknown) {
       throw this.mapKohaError(error);
-    }
+    } finally { this.hybridCache.clear(); }
   }
 
   async updateBook(id: number, record: CatalogWriteDto): Promise<Book> {
@@ -131,7 +131,7 @@ export class CatalogService {
       return this.normalize(await this.koha.getBiblio(id));
     } catch (error: unknown) {
       throw this.mapKohaError(error);
-    }
+    } finally { this.hybridCache.clear(); }
   }
 
   async deleteBook(id: number): Promise<void> {
@@ -139,7 +139,7 @@ export class CatalogService {
       await this.koha.deleteBiblio(id);
     } catch (error: unknown) {
       throw this.mapKohaError(error);
-    }
+    } finally { this.hybridCache.clear(); }
   }
 
   async searchBooks(

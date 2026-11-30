@@ -8,6 +8,7 @@ import { getTailscaleProxy } from '../tailscale-vercel';
 import { KohaIntegrationError } from './koha.exceptions';
 import { KohaBiblio, KohaBiblioResponse } from './koha.types';
 import { ResourceMetadata } from '../catalog/resource.types';
+import { MetadataCache } from './metadata-cache';
 
 interface MarcEnrichment {
   categories: string[];
@@ -47,6 +48,13 @@ export class KohaClient {
   private readonly timeout: number;
   private sessionCookie = '';
   private sessionCsrfToken = '';
+  private readonly listCache = new MetadataCache<KohaBiblio[]>();
+  private readonly detailCache = new MetadataCache<KohaBiblio>();
+
+  private invalidateBiblios(): void {
+    this.listCache.clear();
+    this.detailCache.clear();
+  }
 
   constructor(
     private readonly http: HttpService,
@@ -79,16 +87,18 @@ export class KohaClient {
   }
 
   async getBiblio(id: number): Promise<KohaBiblio> {
-    const [jsonResponse, enrichment] = await Promise.all([
-      this.request<KohaBiblio>(`/api/v1/biblios/${id}`),
-      this.getMarcEnrichment(`/api/v1/biblios/${id}`),
-    ]);
-    if (!this.isRecord(jsonResponse.data) || (!this.hasNumber(jsonResponse.data, 'biblio_id') && !this.hasNumber(jsonResponse.data, 'id'))) {
-      throw new KohaIntegrationError('unexpected', 'Koha returned an invalid bibliographic record');
-    }
-    const recordId = jsonResponse.data.biblio_id ?? jsonResponse.data.id;
-    return { ...jsonResponse.data, categories: enrichment.get(recordId as number)?.categories ?? [],
-      resources: enrichment.get(recordId as number)?.resources ?? [], cover_url: enrichment.get(recordId as number)?.coverUrl ?? null };
+    return this.detailCache.get(String(id), async () => {
+      const [jsonResponse, enrichment] = await Promise.all([
+        this.request<KohaBiblio>(`/api/v1/biblios/${id}`),
+        this.getMarcEnrichment(`/api/v1/biblios/${id}`),
+      ]);
+      if (!this.isRecord(jsonResponse.data) || (!this.hasNumber(jsonResponse.data, 'biblio_id') && !this.hasNumber(jsonResponse.data, 'id'))) {
+        throw new KohaIntegrationError('unexpected', 'Koha returned an invalid bibliographic record');
+      }
+      const recordId = jsonResponse.data.biblio_id ?? jsonResponse.data.id;
+      return { value: { ...jsonResponse.data, categories: enrichment.records.get(recordId as number)?.categories ?? [],
+        resources: enrichment.records.get(recordId as number)?.resources ?? [], cover_url: enrichment.records.get(recordId as number)?.coverUrl ?? null }, cacheable: enrichment.complete };
+    });
   }
 
   async searchBiblios(query: string, page: number, limit: number): Promise<KohaBiblio[]> {
@@ -109,16 +119,23 @@ export class KohaClient {
   }
 
   async createBiblio(record: Record<string, unknown>): Promise<KohaBiblio> {
-    const response = await this.writeRequest<KohaBiblio>('POST', '/api/v1/biblios', record);
-    return response.data;
+    this.invalidateBiblios();
+    try {
+      const response = await this.writeRequest<KohaBiblio>('POST', '/api/v1/biblios', record);
+      return response.data;
+    } finally { this.invalidateBiblios(); }
   }
 
   async updateBiblio(id: number, record: Record<string, unknown>): Promise<KohaBiblio> {
-    const response = await this.writeRequest<KohaBiblio>('PUT', `/api/v1/biblios/${id}`, record);
-    return response.data;
+    this.invalidateBiblios();
+    try {
+      const response = await this.writeRequest<KohaBiblio>('PUT', `/api/v1/biblios/${id}`, record);
+      return response.data;
+    } finally { this.invalidateBiblios(); }
   }
 
   async deleteBiblio(id: number): Promise<void> {
+    this.invalidateBiblios();
     try {
       const proxy = await getTailscaleProxy();
       await firstValueFrom(this.http.delete(`${this.baseUrl}/api/v1/biblios/${id}`, {
@@ -129,7 +146,7 @@ export class KohaClient {
       }));
     } catch (error: unknown) {
       throw this.toIntegrationError(error);
-    }
+    } finally { this.invalidateBiblios(); }
   }
 
   async findPatronByCardnumber(cardnumber: string): Promise<Record<string, unknown> | null> {
@@ -315,8 +332,11 @@ export class KohaClient {
   }
 
   private async request<T>(path: string, options: AxiosRequestConfig = {}) {
+    const started = performance.now();
+    let transportReady: number | undefined;
     try {
       const proxy = await getTailscaleProxy();
+      transportReady = performance.now();
       return await firstValueFrom(this.http.get<T>(`${this.baseUrl}${path}`, {
         ...options,
         ...(proxy ? { proxy } : {}),
@@ -326,6 +346,11 @@ export class KohaClient {
       }));
     } catch (error: unknown) {
       throw this.toIntegrationError(error);
+    } finally {
+      this.logger.debug(JSON.stringify({ event: 'koha-read-timing', path,
+        format: options.headers?.Accept === 'application/marcxml+xml' ? 'marcxml' : 'json',
+        transportMs: Math.round((transportReady ?? performance.now()) - started),
+        upstreamMs: transportReady === undefined ? null : Math.round(performance.now() - transportReady) }));
     }
   }
 
@@ -352,32 +377,36 @@ export class KohaClient {
   }
 
   private async getEnrichedBiblios(options: AxiosRequestConfig): Promise<KohaBiblio[]> {
-    const [jsonResponse, marcResponse] = await Promise.all([
-      this.request<KohaBiblioResponse>('/api/v1/biblios', options),
-      this.getMarcEnrichment('/api/v1/biblios', options),
-    ]);
-    const records = this.extractBiblios(jsonResponse.data);
-    return records.map((record) => {
-      const id = record.biblio_id ?? record.id;
-      const enrichment = typeof id === 'number' ? marcResponse.get(id) : undefined;
-      return { ...record, categories: enrichment?.categories ?? [], resources: enrichment?.resources ?? [],
-        ...(enrichment?.coverUrl ? { cover_url: enrichment.coverUrl } : {}) };
+    return this.listCache.get(JSON.stringify(options.params ?? {}), async () => {
+      const [jsonResponse, marcResponse] = await Promise.all([
+        this.request<KohaBiblioResponse>('/api/v1/biblios', options),
+        this.getMarcEnrichment('/api/v1/biblios', options),
+      ]);
+      const records = this.extractBiblios(jsonResponse.data);
+      return { value: records.map((record) => {
+        const id = record.biblio_id ?? record.id;
+        const enrichment = typeof id === 'number' ? marcResponse.records.get(id) : undefined;
+        return { ...record, categories: enrichment?.categories ?? [], resources: enrichment?.resources ?? [],
+          ...(enrichment?.coverUrl ? { cover_url: enrichment.coverUrl } : {}) };
+      }), cacheable: marcResponse.complete };
     });
   }
 
-  private async getMarcEnrichment(path: string, options: AxiosRequestConfig = {}): Promise<Map<number, MarcEnrichment>> {
+  private async getMarcEnrichment(path: string, options: AxiosRequestConfig = {}): Promise<{ records: Map<number, MarcEnrichment>; complete: boolean }> {
     try {
       const response = await this.request<string>(path, {
         ...options,
         responseType: 'text',
         headers: { ...options.headers, Accept: 'application/marcxml+xml' },
       });
+      const started = performance.now();
       const enrichment = this.extractMarcEnrichment(response.data);
       await this.resolveLegacyUploadUrls(enrichment);
-      return enrichment;
+      this.logger.debug(JSON.stringify({ event: 'koha-enrichment-timing', path, durationMs: Math.round(performance.now() - started) }));
+      return { records: enrichment, complete: true };
     } catch {
       this.logger.warn('Koha MARCXML enrichment failed; returning JSON catalog metadata');
-      return new Map();
+      return { records: new Map(), complete: false };
     }
   }
 

@@ -7,6 +7,24 @@ import { KohaClient } from '../src/koha/koha.client';
 import * as tailscale from '../src/tailscale-vercel';
 
 describe('KohaClient MARC categories', () => {
+  it.each(['create', 'update', 'delete'])('invalidates list and detail metadata after %s', async (operation) => {
+    const get = jest.fn((url: string, options: AxiosRequestConfig) => of({ data:
+      (options.headers as Record<string, string>).Accept === 'application/marcxml+xml'
+        ? '<collection><record><controlfield tag="001">1</controlfield></record></collection>'
+        : url.endsWith('/1') ? { biblio_id: 1, title: 'Book' } : [{ biblio_id: 1, title: 'Book' }],
+    }));
+    const config = { getOrThrow: (key: string) => key.endsWith('baseUrl') ? 'http://koha.test' : 'test', get: () => undefined } as unknown as ConfigService;
+    const client = new KohaClient({ get, request: () => of({ data: { biblio_id: 1 } }), delete: () => of({}) } as unknown as HttpService, config);
+    await Promise.all([client.getBiblios(1, 20), client.getBiblio(1)]);
+    await Promise.all([client.getBiblios(1, 20), client.getBiblio(1)]);
+    expect(get).toHaveBeenCalledTimes(4);
+    if (operation === 'create') await client.createBiblio({});
+    else if (operation === 'update') await client.updateBiblio(1, {});
+    else await client.deleteBiblio(1);
+    await Promise.all([client.getBiblios(1, 20), client.getBiblio(1)]);
+    expect(get).toHaveBeenCalledTimes(8);
+  });
+
   it('merges controlled local 650 categories into JSON records by Koha biblionumber', async () => {
     const marcXml = `<?xml version="1.0" encoding="UTF-8"?>
       <collection xmlns="http://www.loc.gov/MARC21/slim">
@@ -46,6 +64,8 @@ describe('KohaClient MARC categories', () => {
       'application/json',
       'application/marcxml+xml',
     ]);
+    await Promise.all([client.getBiblios(1, 20), client.getBiblios(1, 20)]);
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it('returns JSON catalog records when an optional MARCXML page fails', async () => {
@@ -71,6 +91,8 @@ describe('KohaClient MARC categories', () => {
     await expect(client.getBiblios(4, 100)).resolves.toEqual([
       { biblio_id: 301, title: 'Catalog record', categories: [], resources: [] },
     ]);
+    await client.getBiblios(4, 100);
+    expect(get).toHaveBeenCalledTimes(4); // A degraded MARC result is not retained.
   });
 });
 

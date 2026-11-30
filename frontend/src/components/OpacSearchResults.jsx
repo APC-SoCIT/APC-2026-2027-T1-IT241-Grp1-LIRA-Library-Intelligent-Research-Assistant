@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { FiBookOpen, FiChevronDown, FiExternalLink, FiList, FiX } from 'react-icons/fi'
 import BookCover from './BookCover'
 import { translate } from '../i18n/catalogTranslations'
@@ -109,13 +109,21 @@ export default function OpacSearchResults({
   onSaveBookmark,
   isBookmarked,
   demoMode = false,
+  complete = true,
+  view = {},
+  onViewChange,
 }) {
   const t = (key) => translate(language, key)
-  const [currentPage, setCurrentPage] = useState(1)
-  const [selectedFacets, setSelectedFacets] = useState({})
-  const [filtersExpanded, setFiltersExpanded] = useState(true)
+  const currentPage = view.currentPage || 1
+  const selectedFacets = view.selectedFacets || {}
+  const filtersExpanded = view.filtersExpanded ?? true
+  const previousQuery = useRef({ query, sourceFilter })
+  const setCurrentPage = (value) => onViewChange?.((current) => ({ ...current,
+    currentPage: typeof value === 'function' ? value(current.currentPage || 1) : value }))
+  const setSelectedFacets = (value) => onViewChange?.((current) => ({ ...current, currentPage: 1,
+    selectedFacets: typeof value === 'function' ? value(current.selectedFacets || {}) : value }))
   const gutenbergCount = books.filter(hasGutenbergResource).length
-  const sourceBooks = books.filter((book) => sourceFilter !== 'gutenberg' || hasGutenbergResource(book))
+  const sourceBooks = useMemo(() => books.filter((book) => sourceFilter !== 'gutenberg' || hasGutenbergResource(book)), [books, sourceFilter])
 
   const filteredBooks = useMemo(
     () => sourceBooks.filter((book) => matchesFacets(book, selectedFacets)),
@@ -137,8 +145,9 @@ export default function OpacSearchResults({
   const selectedFacetCount = Object.values(selectedFacets).reduce((count, values) => count + values.length, 0)
 
   useEffect(() => {
-    setCurrentPage(1)
-  }, [query, sourceFilter, selectedFacets])
+    if (previousQuery.current.query !== query || previousQuery.current.sourceFilter !== sourceFilter) setCurrentPage(1)
+    previousQuery.current = { query, sourceFilter }
+  }, [query, sourceFilter])
 
   const toggleFacet = (key, value) => {
     setSelectedFacets((current) => {
@@ -148,7 +157,7 @@ export default function OpacSearchResults({
     })
   }
 
-  const toggleFilters = () => setFiltersExpanded(!filtersExpanded)
+  const toggleFilters = () => onViewChange?.((current) => ({ ...current, filtersExpanded: !filtersExpanded }))
 
   const pageNumbers = Array.from(
     { length: Math.min(5, totalPages) },
@@ -180,7 +189,8 @@ export default function OpacSearchResults({
           </div>
         </div>
 
-        {filtersExpanded && <div id="catalog-refine-controls">
+        {!complete && <p role="status" className="py-4 text-sm text-slate-500">{t('filtersLoading')}</p>}
+        {filtersExpanded && complete && <div id="catalog-refine-controls">
         <label className="mt-4 block text-xs font-semibold text-[#526783]">
           {t('onlineResource')}
           <select
@@ -223,6 +233,7 @@ export default function OpacSearchResults({
             <p className="mt-1 text-sm text-[#607B9E]">
               {t('showing')} {filteredBooks.length} {filteredBooks.length === 1 ? t('record') : t('records')}
               {sourceFilter === 'gutenberg' ? ` ${t('withGutenberg')}` : demoMode ? ' from demo collection' : ` ${t('fromKohaSuffix')}`}
+              {!complete && ` ${t('loadedSoFar')}`}
             </p>
           </div>
           {selectedFacetCount > 0 && (
@@ -244,7 +255,7 @@ export default function OpacSearchResults({
         {filteredBooks.length === 0 ? (
           <div className="rounded-2xl border border-[var(--apc-border)] bg-[var(--apc-surface)] px-6 py-12 text-center">
             <FiBookOpen className="mx-auto mb-3 h-8 w-8 text-[var(--apc-blue)]" aria-hidden="true" />
-            <h3 className="font-semibold text-[#172B4D]">{t('noMatchingRecords')}</h3>
+            <h3 className="font-semibold text-[#172B4D]">{complete ? t('noMatchingRecords') : t('loadingMoreBooks')}</h3>
             <p className="mt-1 text-sm text-[#607B9E]">
               {t('tryRemovingFilter')}
             </p>

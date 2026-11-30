@@ -1,5 +1,11 @@
 # E-book resources and content
 
+## Catalog metadata caching (2026-12-01)
+
+Koha bibliographic list, keyword-search, new-arrival and detail reads share in-flight requests and cache successful JSON-plus-MARC metadata for 30 seconds per backend process (100 entries per cache). Failed reads and degraded MARC enrichment are not retained. Create/update/delete attempts invalidate the local bibliographic caches; other Vercel instances and direct Koha edits can remain stale until expiry. This is not a shared CDN cache or an offline catalog. Reading bytes, patrons, private lists and account data are excluded. Resource destinations and IDs are still validated at retrieval.
+
+Debug events `koha-read-timing` report transport-readiness and upstream HTTP time (including network transit), while `koha-enrichment-timing` reports MARC parsing and legacy URL resolution. They omit credentials, request query values and response bodies. No new environment variables or migrations are required.
+
 ## Gutenberg fallback increment (2026-11-30)
 
 `src/catalog/gutenberg-resources.ts` maps the 61 audited Gutenberg IDs. Mapped HTML/text requests preserve catalog URLs/resource IDs and try Gutenberg, XMission, then OSSPlanet Finland, using bounded attempts and process-local failure cooldowns. `GUTENBERG_MIRROR_FALLBACK=0` disables this; original-source allowlist exclusions remain effective. Mapped reading files are bounded and buffered before delivery so mid-body failures can retry safely. Other resources keep the existing stream path.

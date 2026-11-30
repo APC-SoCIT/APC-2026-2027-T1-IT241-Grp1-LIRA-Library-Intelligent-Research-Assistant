@@ -6,8 +6,9 @@ import 'swiper/css/navigation';
 import 'swiper/css/pagination';
 import { useNavigate } from 'react-router-dom';
 import BookCover from './BookCover';
+import BookSkeleton from './BookSkeleton';
 
-export default function NewArrivalsSection({ books = [] }) {
+export default function NewArrivalsSection({ books = [], loading = false, error = '' }) {
   const navigate = useNavigate();
   return (
     <section className="py-16 lg:py-24 bg-white">
@@ -28,7 +29,8 @@ export default function NewArrivalsSection({ books = [] }) {
         </div>
 
         {/* Book Carousel */}
-        <Swiper
+        {error && <p role="alert" className="text-center text-sm text-slate-600">{error}</p>}
+        {loading ? <BookSkeleton count={5} label="Loading new arrivals…" /> : <Swiper
           modules={[Navigation, Pagination]}
           spaceBetween={24}
           slidesPerView={1.5}
@@ -74,7 +76,7 @@ export default function NewArrivalsSection({ books = [] }) {
               )}
             </SwiperSlide>
           ))}
-        </Swiper>
+        </Swiper>}
       </div>
     </section>
   );

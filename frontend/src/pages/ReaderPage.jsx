@@ -14,6 +14,7 @@ import { getCatalogBook, getCatalogBookContent, resolveCatalogAssetUrl } from '.
 import { listBookmarks, recordCatalogBookView, recordReading, removeBookmark } from '../services/studentLibraryService'
 import { adaptCatalogBook } from '../utils/catalogCategories'
 import { readerImageSources } from '../utils/readerAssets'
+import { measureBookBlocks } from '../utils/readerPagination'
 
 function getReadingUrl(book) {
   const attached = book?.resources?.find((resource) => resource.contentUrl && ['html', 'text', 'pdf', 'epub'].includes(resource.format))
@@ -213,9 +214,15 @@ export default function ReaderPage() {
   const tts = useTTS()
 
   useEffect(() => {
+    let active = true
+    setBook(null)
+    setError('')
+    setPages([])
+    setParsedElements(null)
     getCatalogBook(bookId)
-      .then((record) => setBook(adaptCatalogBook(record)))
-      .catch((requestError) => setError(requestError.message || 'Could not load this book.'))
+      .then((record) => { if (active) setBook(adaptCatalogBook(record)) })
+      .catch((requestError) => { if (active) setError(requestError.message || 'Could not load this book.') })
+    return () => { active = false }
   }, [bookId])
 
   useEffect(() => {
@@ -264,7 +271,7 @@ export default function ReaderPage() {
     }
     let active = true
     setError('')
-    setParsedElements([])
+    setParsedElements(null)
     getCatalogBookContent(bookId)
       .then(async ({ content, resolvedUrl }) => {
         if (!active) return
@@ -292,8 +299,11 @@ export default function ReaderPage() {
   useEffect(() => {
     if (!parsedElements || parsedElements.length === 0 || !measureContainerRef.current) return
     const container = measureContainerRef.current
+    let controller
+    let frame
+    let previousSize = ''
 
-    const measureAndPaginate = () => {
+    const measureAndPaginate = async () => {
       const rect = container.getBoundingClientRect()
       const style = window.getComputedStyle(container)
       const paddingTop = parseFloat(style.paddingTop) || 0
@@ -304,78 +314,14 @@ export default function ReaderPage() {
       const availableWidth = rect.width - paddingLeft - paddingRight
 
       if (availableHeight <= 50 || availableWidth <= 50) return
-
-      const measurer = document.createElement('div')
-      measurer.style.cssText = `
-        position: fixed; top: -99999px; left: -99999px;
-        width: ${availableWidth}px;
-        font-family: Georgia, 'Times New Roman', serif;
-        font-size: ${fontSize}px;
-        line-height: 1.72;
-        visibility: hidden;
-        pointer-events: none;
-      `
-      document.body.appendChild(measurer)
-
-      const maxImgHeight = Math.floor(availableHeight * 0.85)
-      const heights = []
-
-      for (const block of parsedElements) {
-        let el
-        if (block.tag === 'img') {
-          el = document.createElement('img')
-          const sources = readerImageSources(block.src)
-          let sourceIndex = 0
-          el.src = sources[sourceIndex] || ''
-          el.onerror = () => { if (sourceIndex + 1 < sources.length) el.src = sources[++sourceIndex] }
-          el.alt = block.alt || ''
-          el.style.cssText = `max-width:100%; max-height:${maxImgHeight}px; object-fit:contain; display:block; margin:1rem auto;`
-        } else {
-          const tagName = ['h1', 'h2', 'h3', 'h4'].includes(block.tag) ? block.tag : 'p'
-          el = document.createElement(tagName)
-          el.textContent = block.text
-          if (['h1', 'h2', 'h3', 'h4'].includes(block.tag)) {
-            el.style.cssText = 'margin:0 0 1rem; line-height:1.25; font-weight:700;'
-            if (block.tag === 'h1') el.style.fontSize = '1.5em'
-            else if (block.tag === 'h2') el.style.fontSize = '1.3em'
-            else if (block.tag === 'h3') el.style.fontSize = '1.15em'
-          } else {
-            el.style.cssText = 'margin:0 0 0.9rem; text-align:justify; hyphens:auto;'
-          }
-        }
-        measurer.appendChild(el)
-        heights.push(el.getBoundingClientRect().height)
-        measurer.removeChild(el)
-      }
-
-      document.body.removeChild(measurer)
-
-      const result = []
-      let currentPage = []
-      let currentHeight = 0
-
-      for (let i = 0; i < parsedElements.length; i++) {
-        const h = heights[i]
-        if (h >= availableHeight) {
-          if (currentPage.length > 0) {
-            result.push(currentPage)
-            currentPage = []
-            currentHeight = 0
-          }
-          result.push([parsedElements[i]])
-          continue
-        }
-        if (currentHeight + h > availableHeight && currentPage.length > 0) {
-          result.push(currentPage)
-          currentPage = []
-          currentHeight = 0
-        }
-        currentPage.push(parsedElements[i])
-        currentHeight += h
-      }
-
-      if (currentPage.length > 0) result.push(currentPage)
-      const newPages = result.length > 0 ? result : [[]]
+      const size = `${availableWidth}:${availableHeight}`
+      if (size === previousSize) return
+      previousSize = size
+      controller?.abort()
+      controller = new AbortController()
+      const signal = controller.signal
+      const newPages = await measureBookBlocks(parsedElements, { width: availableWidth, height: availableHeight, fontSize, signal })
+      if (!newPages || signal.aborted) return
       
       setPages((oldPages) => {
         if (oldPages.length > 0) {
@@ -388,17 +334,18 @@ export default function ReaderPage() {
       })
     }
 
-    const observer = new ResizeObserver(() => {
-      // Small debounce to avoid ResizeObserver loop limit errors
-      requestAnimationFrame(measureAndPaginate)
-    })
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => { measureAndPaginate().catch(() => setError('Could not prepare the reading pages. Please reopen this book.')) })
+    }
+    const observer = new ResizeObserver(schedule)
     
     observer.observe(container)
     
     // Also run once immediately in case ResizeObserver doesn't fire for static sizes
-    requestAnimationFrame(measureAndPaginate)
+    schedule()
 
-    return () => observer.disconnect()
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); controller?.abort() }
   }, [parsedElements, fontSize, bookHeight, bookSize, isFullscreen])
 
   // Track reading progress

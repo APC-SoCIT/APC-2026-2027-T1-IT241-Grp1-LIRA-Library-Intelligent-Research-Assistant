@@ -43,7 +43,8 @@ export default function BookCover({ book, className = '' }) {
     <img
       src={sources[sourceIndex]}
       alt={`Cover of ${book.title}`}
-      loading="eager"
+      loading="lazy"
+      decoding="async"
       onError={() => setSourceIndex((index) => index + 1)}
       className={`bg-gradient-to-br from-[#EAF2FA] to-[#D3E2F0] object-cover ${className}`}
     />
