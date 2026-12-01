@@ -1,5 +1,5 @@
 import { FiSearch, FiList, FiUser, FiChevronDown, FiGlobe, FiBookOpen, FiLogOut, FiSettings, FiHome } from 'react-icons/fi';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import OpacSearchResults from '../components/OpacSearchResults';
 import BookDetail from '../components/BookDetail';
@@ -8,22 +8,36 @@ import ChatbotPlaceholder from '../components/chatbot/ChatbotPlaceholder';
 import ReadingListPicker from '../components/ReadingListPicker';
 import ProfileSettingsDialog from '../components/ProfileSettingsDialog';
 import { getCatalogRecommendationHistory, getStudentProfile, listBookmarks, recordCatalogBookView, recordCatalogSearch, removeBookmark } from '../services/studentLibraryService';
-import { getCatalogProfileRole, listCatalogBooks, searchCatalogBooks } from '../services/catalogService';
+import { getCachedCatalog, getCatalogProfileRole, listCatalogBooks, searchCatalogBooks } from '../services/catalogService';
+import { getCatalogBrowseState, saveCatalogBrowseState, clearCatalogBrowseState } from '../services/catalogBrowseState';
+import BookSkeleton from '../components/BookSkeleton';
 import { adaptCatalogBook } from '../utils/catalogCategories';
 import { catalogLanguages, translate } from '../i18n/catalogTranslations';
 import { signOut } from '../services/authService';
 import { demoCatalogBooks } from '../services/catalogDemoData';
 
 export default function OpacPage({ user, bookId, demoMode = false }) {
-  const [books, setBooks] = useState([]);
-  const [catalogBooks, setCatalogBooks] = useState([]);
+  const browseKey = demoMode ? 'demo' : user?.id || 'anonymous';
+  const [restored] = useState(() => getCatalogBrowseState(browseKey));
+  const [cached] = useState(() => getCachedCatalog());
+  const [books, setBooks] = useState(() => restored?.books || cached?.items.map(adaptCatalogBook) || []);
+  const [catalogBooks, setCatalogBooks] = useState(() => cached?.items.map(adaptCatalogBook) || []);
   const [catalogError, setCatalogError] = useState('');
-  const [isLoadingCatalog, setIsLoadingCatalog] = useState(true);
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(!(restored?.complete || restored?.books?.length || cached?.complete || cached?.items.length));
+  const [isCatalogComplete, setIsCatalogComplete] = useState(Boolean(cached?.complete));
+  const [isResultsComplete, setIsResultsComplete] = useState(restored?.complete ?? Boolean(cached?.complete));
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchMode, setSearchMode] = useState('keyword');
-  const [sourceFilter, setSourceFilter] = useState('all');
-  const [selectedBook, setSelectedBook] = useState(null);
+  const [searchQuery, setSearchQuery] = useState(restored?.searchQuery || '');
+  const [searchMode, setSearchMode] = useState(restored?.searchMode || 'keyword');
+  const [activeSearch, setActiveSearch] = useState(restored?.activeSearch || null);
+  const [sourceFilter, setSourceFilter] = useState(restored?.sourceFilter || 'all');
+  const [selectedBook, setSelectedBook] = useState(restored?.selectedBook || null);
+  const [resultsView, setResultsView] = useState(restored?.resultsView || {});
+  const searchSequence = useRef(0);
+  const browseRef = useRef(restored || {});
+  const scrollRestored = useRef(false);
+  const skipBrowseSave = useRef(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
   const [bookmarks, setBookmarks] = useState([]);
   const [bookmarkTarget, setBookmarkTarget] = useState(null);
@@ -46,6 +60,24 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
   const firstName = user?.user_metadata?.first_name || user?.user_metadata?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'Student';
   const displayFirstName = studentProfile?.first_name || firstName;
   const t = (key) => translate(language, key);
+
+  useLayoutEffect(() => {
+    browseRef.current = { ...browseRef.current, books, complete: isResultsComplete, searchQuery, searchMode, activeSearch, sourceFilter, selectedBook, resultsView };
+  });
+  useEffect(() => {
+    const rememberScroll = () => { browseRef.current.scrollY = window.scrollY; };
+    window.addEventListener('scroll', rememberScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', rememberScroll);
+      if (!skipBrowseSave.current) saveCatalogBrowseState(browseKey, browseRef.current);
+      searchSequence.current += 1;
+    };
+  }, [browseKey]);
+  useLayoutEffect(() => {
+    if (isLoadingCatalog || scrollRestored.current) return;
+    const frame = requestAnimationFrame(() => { window.scrollTo(0, restored?.scrollY || 0); scrollRestored.current = true; });
+    return () => cancelAnimationFrame(frame);
+  }, [isLoadingCatalog, restored]);
 
   useEffect(() => {
     if (!showAccountMenu) return undefined;
@@ -91,19 +123,34 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
       const catalog = demoCatalogBooks.map(adaptCatalogBook);
       setBooks(catalog);
       setCatalogBooks(catalog);
+      setIsCatalogComplete(true);
+      setIsResultsComplete(true);
       setIsLoadingCatalog(false);
       return undefined;
     }
     let isCurrent = true;
-    listCatalogBooks()
-      .then((items) => {
+    const sequence = searchSequence.current;
+    setIsRefreshing(true);
+    listCatalogBooks({ progressive: true, onProgress: ({ items, complete }) => {
         if (!isCurrent) return;
+        if (!complete && restored?.complete && !restored?.activeSearch) return;
         const catalog = items.map(adaptCatalogBook);
-        setBooks(catalog);
         setCatalogBooks(catalog);
-      })
+        setIsCatalogComplete(complete);
+        if (!restored?.activeSearch?.query && sequence === searchSequence.current) {
+          setBooks(catalog);
+          setIsResultsComplete(complete);
+          setIsLoadingCatalog(false);
+          setSelectedBook((current) => current ? catalog.find((book) => book.id === current.id) || (complete ? null : current) : null);
+        }
+      } })
       .catch((error) => { if (isCurrent) setCatalogError(error.message || 'Could not load the library catalog.'); })
-      .finally(() => { if (isCurrent) setIsLoadingCatalog(false); });
+      .finally(() => { if (isCurrent) { setIsLoadingCatalog(false); setIsRefreshing(false); } });
+    if (restored?.activeSearch?.query) {
+      searchCatalogBooks(restored.activeSearch.query, restored.activeSearch.mode, { onProgress: ({ items, complete }) => {
+        if (isCurrent && sequence === searchSequence.current) { setBooks(items.map(adaptCatalogBook)); setIsResultsComplete(complete); }
+      } }).catch((error) => { if (isCurrent && sequence === searchSequence.current) setCatalogError(error.message); });
+    }
     return () => { isCurrent = false; };
   }, [demoMode]);
 
@@ -160,10 +207,13 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
   const handleSignOut = async () => {
     setShowAccountMenu(false);
     setIsSigningOut(true);
+    skipBrowseSave.current = true;
     try {
       await signOut();
+      clearCatalogBrowseState();
       navigate('/catalog', { replace: true });
     } catch (error) {
+      skipBrowseSave.current = false;
       setBookmarkMessage(error.message || 'Could not sign out. Please try again.');
       setIsSigningOut(false);
     }
@@ -206,23 +256,31 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
 
   const handleSearch = async (e) => {
     if (e) e.preventDefault();
+    const sequence = ++searchSequence.current;
     try {
       setCatalogError('');
       setIsSearching(true);
       setShowRecommendations(true);
       setSelectedBook(null);
+      setResultsView({ currentPage: 1, selectedFacets: {} });
       const query = searchQuery.trim();
+      setActiveSearch(query ? { query, mode: searchMode } : null);
+      setIsResultsComplete(false);
       if (query) {
         setRecommendationHistory((current) => ({
           ...current,
           searches: [{ query, created_at: new Date().toISOString() }, ...current.searches],
         }));
-        if (!demoMode) try {
-          await recordCatalogSearch(query);
-        } catch (error) {
-          setBookmarkMessage(`${t('searchHistorySavedError')} ${error.message || ''}`.trim());
-        }
+        if (!demoMode) recordCatalogSearch(query).catch((error) => {
+          if (sequence === searchSequence.current) setBookmarkMessage(`${t('searchHistorySavedError')} ${error.message || ''}`.trim());
+        });
       }
+      const progress = ({ items, complete }) => {
+        if (sequence !== searchSequence.current) return;
+        setBooks(items.map(adaptCatalogBook));
+        setIsResultsComplete(complete);
+        setIsLoadingCatalog(false);
+      };
       const results = demoMode
         ? demoCatalogBooks.filter((book) => !query || [
           book.title,
@@ -234,13 +292,15 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
           ...(book.subjects || []),
         ].some((value) => String(value || '').toLowerCase().includes(query.toLowerCase())))
         : query
-          ? await searchCatalogBooks(query, searchMode)
-          : await listCatalogBooks();
+          ? await searchCatalogBooks(query, searchMode, { progressive: true, onProgress: progress })
+          : await listCatalogBooks({ progressive: true, onProgress: progress });
+      if (sequence !== searchSequence.current) return;
       setBooks(results.map(adaptCatalogBook));
+      setIsResultsComplete(true);
     } catch (error) {
-      setCatalogError(error.message || 'Could not search the library catalog.');
+      if (sequence === searchSequence.current) setCatalogError(error.message || 'Could not search the library catalog.');
     } finally {
-      setIsSearching(false);
+      if (sequence === searchSequence.current) setIsSearching(false);
     }
   };
 
@@ -367,20 +427,21 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
         </form>
         
         {/* Sub search links */}
-        {catalogError ? (
-          <div className="bg-red-50 border border-red-200 p-6 text-center text-sm text-red-700">{catalogError}</div>
-        ) : isLoadingCatalog ? (
-          <div className="bg-white border border-gray-200 p-8 text-center text-sm text-gray-500">{t('loadingCatalog')}</div>
+        {catalogError && <div role="alert" className="mt-4 rounded-lg bg-red-50 border border-red-200 p-4 text-sm text-red-700">{catalogError} <button type="button" className="underline" onClick={() => handleSearch()}> {t('retry')}</button></div>}
+        {isSearching && books.length > 0 && <p role="status" className="mt-3 text-sm text-slate-500">{t('updatingSearch')}</p>}
+        {isRefreshing && books.length > 0 && <p role="status" className="mt-3 text-sm text-slate-500">{t(isCatalogComplete ? 'refreshingCollection' : 'loadingCollectionRest')}</p>}
+        {isLoadingCatalog || (isSearching && books.length === 0) ? (
+          <BookSkeleton catalog label={t('loadingCatalog')} />
         ) : (
           <div className={`catalog-discovery-layout ${showRecommendations ? 'with-recommendations' : ''}`}>
             <div className="min-w-0">
               {selectedBook ? (
                 <BookDetail book={selectedBook} language={language} onBack={() => setSelectedBook(null)} onSaveBookmark={handleSaveBookmark} isBookmarked={bookmarks.some((item) => item.book_id === selectedBook.id)} />
               ) : (
-                <OpacSearchResults books={books} query={searchQuery} language={language} sourceFilter={sourceFilter} onSourceFilterChange={setSourceFilter} onSelectBook={handleSelectBook} onSaveBookmark={handleSaveBookmark} isBookmarked={(book) => bookmarks.some((item) => item.book_id === book.id)} demoMode={demoMode} />
+                <OpacSearchResults books={books} query={searchQuery} language={language} sourceFilter={sourceFilter} onSourceFilterChange={setSourceFilter} onSelectBook={handleSelectBook} onSaveBookmark={handleSaveBookmark} isBookmarked={(book) => bookmarks.some((item) => item.book_id === book.id)} demoMode={demoMode} complete={isResultsComplete} view={resultsView} onViewChange={setResultsView} />
               )}
             </div>
-            {!selectedBook && showRecommendations && <aside id="catalog-recommendations-panel" className="catalog-recommendations-rail" aria-label={t('recommendations')}>
+            {!selectedBook && showRecommendations && isCatalogComplete && <aside id="catalog-recommendations-panel" className="catalog-recommendations-rail" aria-label={t('recommendations')}>
               <CatalogRecommendations
                 books={catalogBooks.length > 0 ? catalogBooks : books}
                 history={recommendationHistory}

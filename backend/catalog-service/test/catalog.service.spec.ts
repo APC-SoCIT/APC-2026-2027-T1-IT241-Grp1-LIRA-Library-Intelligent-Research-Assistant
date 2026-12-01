@@ -24,6 +24,7 @@ describe('CatalogService', () => {
     openStream: jest.fn(),
     maxBytes: 4000000,
     readerMaxBytes: 4000000,
+    readerLimit: () => resourceContent.readerMaxBytes,
   } as unknown as ResourceContentService;
 
   beforeEach(() => {

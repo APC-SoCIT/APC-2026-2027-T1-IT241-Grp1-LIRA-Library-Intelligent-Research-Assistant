@@ -8,6 +8,7 @@ import { getTailscaleProxy } from '../tailscale-vercel';
 import { mediaTypeFormat, resourceMediaTypes } from './book-resources';
 import { BookResource, ResourceContent, ResourceFormat, ResourceStream } from './resource.types';
 import { defaultOpacUrl, DEFAULT_RESOURCE_ORIGINS, DEFAULT_RESOURCE_BYTES, MAX_RESOURCE_BYTES, MAX_READER_BYTES } from './resource-policy';
+import { GUTENBERG_MIRRORS, gutenbergResource } from './gutenberg-resources';
 
 @Injectable()
 export class ResourceContentService {
@@ -16,6 +17,8 @@ export class ResourceContentService {
   private readonly timeoutMs: number;
   readonly maxBytes: number;
   readonly readerMaxBytes: number;
+  private readonly mirrorFallback: boolean;
+  private readonly unavailable = new Map<string, number>();
 
   constructor(private readonly http: HttpService, config: ConfigService) {
     this.opacOrigin = new URL(config.get<string>('app.resources.opacBaseUrl')
@@ -25,6 +28,8 @@ export class ResourceContentService {
     this.timeoutMs = config.get<number>('app.resources.timeoutMs') ?? 60000;
     this.maxBytes = Math.min(config.get<number>('app.resources.maxBytes') ?? DEFAULT_RESOURCE_BYTES, MAX_RESOURCE_BYTES);
     this.readerMaxBytes = config.get<number>('app.resources.readerMaxBytes') ?? MAX_READER_BYTES;
+    this.mirrorFallback = config.get<boolean>('app.resources.gutenbergMirrorFallback') ?? true;
+    if (this.mirrorFallback) for (const origin of GUTENBERG_MIRRORS) this.allowedOrigins.add(origin);
   }
 
   canRetrieve(sourceUrl: string, mediaType: string | null = null): boolean {
@@ -51,20 +56,83 @@ export class ResourceContentService {
 
   async retrieve(resource: BookResource, bookTitle: string | null): Promise<ResourceContent> {
     // Only the legacy HTML/text JSON reader collects a bounded body in memory.
-    const content = await this.openStream(resource, bookTitle, undefined, Math.min(this.readerMaxBytes, this.maxBytes));
+    const content = await this.openStream(resource, bookTitle, undefined, this.readerLimit(resource));
     try {
       const chunks: Buffer[] = [];
       for await (const chunk of content.stream) chunks.push(chunk as Buffer);
       const bytes = Buffer.concat(chunks);
       this.contentType(resource, content.mediaType, bytes, this.destination(content.resolvedUrl).koha);
       return { bytes, mediaType: content.mediaType, filename: content.filename,
-        sourceUrl: content.sourceUrl, resolvedUrl: content.resolvedUrl };
+        sourceUrl: content.sourceUrl, resolvedUrl: content.resolvedUrl, charset: content.charset };
     } finally {
       content.cancel();
     }
   }
 
+  readerLimit(resource: BookResource): number {
+    // Only the audited complete Shakespeare resource needs the larger bounded
+    // reader envelope. Its JSON response is compressed by CatalogController.
+    const large = this.mirrorFallback && gutenbergResource(resource)?.id === 100;
+    return Math.min(this.maxBytes, large ? Math.max(this.readerMaxBytes, 12_000_000) : this.readerMaxBytes);
+  }
+
   async openStream(resource: BookResource, bookTitle: string | null, signal?: AbortSignal, maxBytes = this.maxBytes): Promise<ResourceStream> {
+    this.destination(resource.sourceUrl); // Respect explicit source exclusions.
+    const mapped = this.mirrorFallback ? gutenbergResource(resource) : null;
+    if (!mapped) return this.openSingleStream(resource, bookTitle, signal, maxBytes);
+    const candidates = [resource.sourceUrl, ...GUTENBERG_MIRRORS.map(origin => `${origin}/gutenberg${mapped.path}`)];
+    for (const url of candidates) {
+      if (signal?.aborted) throw new ServiceUnavailableException('Resource retrieval cancelled');
+      const origin = new URL(url).origin;
+      if ((this.unavailable.get(origin) ?? 0) > Date.now() || (this.unavailable.get(url) ?? 0) > Date.now()) continue;
+      let content: ResourceStream | undefined;
+      try {
+        content = await this.openSingleStream({ ...resource, sourceUrl: url }, bookTitle, signal,
+          Math.min(maxBytes, 12_000_000), Math.min(this.timeoutMs, 8000));
+        // Buffer only audited HTML/text files so a body failure can retry the
+        // next provider before any partial content is returned to the caller.
+        const chunks: Buffer[] = [];
+        for await (const chunk of content.stream) chunks.push(chunk as Buffer);
+        const bytes = Buffer.concat(chunks);
+        if (!/project\s+gutenberg/i.test(bytes.toString('latin1'))) throw new BadGatewayException('Unexpected Gutenberg reading file');
+        const resolved = content;
+        const htmlCharset = resource.format === 'html'
+          ? bytes.subarray(0, 8192).toString('ascii').match(/charset\s*=\s*["']?([^\s"'/>;]+)/i)?.[1] : undefined;
+        this.unavailable.delete(origin);
+        this.unavailable.delete(url);
+        const stream = Readable.from([bytes]);
+        const controller = new AbortController();
+        const cancel = () => { controller.abort(); stream.destroy(); cleanup(); };
+        const timer = setTimeout(() => {
+          controller.abort();
+          stream.destroy(new GatewayTimeoutException('Resource retrieval timed out'));
+          cleanup();
+        }, this.timeoutMs);
+        timer.unref();
+        const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel); };
+        signal?.addEventListener('abort', cancel, { once: true });
+        stream.on('error', () => {});
+        stream.once('close', cleanup);
+        if (signal?.aborted) { cancel(); throw new ServiceUnavailableException('Resource retrieval cancelled'); }
+        return { ...resolved, stream, signal: controller.signal, contentLength: bytes.length,
+          sourceUrl: resource.sourceUrl,
+          charset: resolved.charset ?? htmlCharset ?? (url === resource.sourceUrl ? undefined : mapped.charset), cancel };
+      } catch (error) {
+        if (signal?.aborted) throw new ServiceUnavailableException('Resource retrieval cancelled');
+        const status = error instanceof HttpException ? error.getStatus() : 503;
+        if (status === 400 || status === 413) throw error;
+        // A missing title must not disable every other book on that provider.
+        const providerUnavailable = (error as { providerUnavailable?: boolean })?.providerUnavailable;
+        const key = status === 404 || (status === 502 && !providerUnavailable) ? url : origin;
+        this.unavailable.set(key, Date.now() + 60_000);
+        if (this.unavailable.size > 256) this.unavailable.delete(this.unavailable.keys().next().value!);
+      } finally { content?.cancel(); }
+    }
+    throw new ServiceUnavailableException('This reading file is temporarily unavailable. Book details and saved summaries are still accessible. Please try again shortly.');
+  }
+
+  private async openSingleStream(resource: BookResource, bookTitle: string | null, signal: AbortSignal | undefined,
+    maxBytes: number, timeoutMs = this.timeoutMs): Promise<ResourceStream> {
     let destination = this.destination(resource.sourceUrl);
     if (!this.supportedMediaType(resource.mediaType)) throw new BadRequestException('Resource format is not supported');
     const controller = new AbortController();
@@ -73,7 +141,7 @@ export class ResourceContentService {
     let source: Readable | undefined;
     let output: Readable | undefined;
     let sourceFailure: unknown;
-    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, this.timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
     timer.unref();
     const abort = () => controller.abort();
     const onAbort = () => {
@@ -110,7 +178,7 @@ export class ResourceContentService {
           responseType: 'stream',
           maxRedirects: 0,
           validateStatus: () => true,
-          timeout: this.timeoutMs,
+          timeout: timeoutMs,
           signal: controller.signal,
           decompress: false,
           headers: { Accept: '*/*', 'Accept-Encoding': 'identity' },
@@ -131,7 +199,8 @@ export class ResourceContentService {
         if (response.status !== 200) {
           raw.destroy();
           if (response.status === 404) throw new NotFoundException('Resource content not found');
-          throw new BadGatewayException('Resource upstream request failed');
+          throw Object.assign(new BadGatewayException('Resource upstream request failed'),
+            { providerUnavailable: response.status === 429 || response.status >= 500 });
         }
         const lengthHeader = response.headers['content-length'];
         const declaredLength = lengthHeader === undefined ? null : Number(lengthHeader);
@@ -201,6 +270,8 @@ export class ResourceContentService {
         return {
           stream: output, signal: controller.signal, mediaType, contentLength,
           filename: this.filename(response.headers['content-disposition'], bookTitle ?? resource.label, mediaType),
+          charset: typeof response.headers['content-type'] === 'string'
+            ? response.headers['content-type'].match(/charset\s*=\s*["']?([^\s;"']+)/i)?.[1] : undefined,
           sourceUrl: resource.sourceUrl, resolvedUrl: destination.url.href,
           cancel: () => { controller.abort(); output?.destroy(); dispose(); },
         };

@@ -31,6 +31,7 @@ describe('Resource streaming through the actual Nest Express adapter', () => {
   let origin: string;
   let contentPath: string;
   let handle: (response: ServerResponse) => void;
+  let readerContent = '';
   const settings: Record<string, unknown> = {};
   const originalFlag = process.env.LIRA_USE_TAILSCALE;
 
@@ -47,6 +48,7 @@ describe('Resource streaming through the actual Nest Express adapter', () => {
       controllers: [CatalogController],
       providers: [
         { provide: CatalogService, useValue: {
+          getBookContent: () => ({ content: readerContent, sourceUrl: 'https://www.gutenberg.org/ebooks/100.html.images', resolvedUrl: 'https://mirrors.xmission.com/gutenberg/1/0/0/100/100-h/100-h.htm' }),
           getResourceContent: (_id: number, _resourceId: string, signal: AbortSignal) =>
             // Construct with each test's settings while retaining real Axios.
             new ResourceContentService(new HttpService(), config).openStream(resources[0], 'Test book', signal),
@@ -63,8 +65,18 @@ describe('Resource streaming through the actual Nest Express adapter', () => {
   });
 
   beforeEach(() => {
+    readerContent = '';
     settings['app.resources.maxBytes'] = 64000000;
     settings['app.resources.timeoutMs'] = 2000;
+  });
+
+  it('delivers a large reader document as bounded gzip JSON that fetch decodes transparently', async () => {
+    readerContent = '<html><p>' + 'Shakespeare reading text. '.repeat(300000) + '</p></html>';
+    const response = await fetch(origin + '/api/catalog/books/1/content');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-encoding')).toBe('gzip');
+    expect(Number(response.headers.get('content-length'))).toBeLessThan(4000000);
+    expect((await response.json() as { content: string }).content).toBe(readerContent);
   });
 
   afterAll(async () => {

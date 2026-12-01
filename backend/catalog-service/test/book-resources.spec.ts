@@ -86,8 +86,8 @@ describe('MARC 856 resources', () => {
       { url: 'https://www.gutenberg.org/file.pdf', formats: ['image/jpeg'], labels: [] },
       { url: 'invalid', formats: [], labels: [] },
     ], 'https://www.gutenberg.org/a.EPUB?download=1|https://www.gutenberg.org/a.htm|https://www.gutenberg.org/a.txt|https://www.gutenberg.org/a.pdf');
-    expect(resources.map((resource) => resource.format)).toEqual(['unknown', 'unknown', 'epub', 'html', 'text', 'pdf']);
-    expect(resources[0].mediaType).toBe('image/jpeg');
+    expect(resources.map((resource) => resource.format)).toEqual(['image', 'unknown', 'epub', 'html', 'text', 'pdf']);
+    expect(resources[0].mediaType).toBe('image/*');
     expect(buildBookResources([], 'https://www.gutenberg.org/a.txt.utf-8|https://www.gutenberg.org/a.html.images')
       .map((resource) => resource.format)).toEqual(['text', 'html']);
   });

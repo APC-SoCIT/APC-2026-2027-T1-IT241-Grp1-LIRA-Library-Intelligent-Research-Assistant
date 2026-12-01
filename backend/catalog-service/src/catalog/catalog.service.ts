@@ -10,6 +10,7 @@ import { ResourceContentService } from './resource-content.service';
 import { ResourceStream } from './resource.types';
 import { ConfigService } from '@nestjs/config';
 import { defaultOpacUrl } from './resource-policy';
+import { decodeResourceText } from './resource-text';
 
 @Injectable()
 export class CatalogService {
@@ -63,8 +64,8 @@ export class CatalogService {
     if (!['text/html', 'text/plain'].includes(response.mediaType)) {
       throw new BadRequestException('Use the resource content endpoint for binary attachments');
     }
-    const result = { content: response.bytes.toString('utf8'), sourceUrl: response.sourceUrl, resolvedUrl: response.resolvedUrl };
-    if (Buffer.byteLength(JSON.stringify(result)) > this.resourceContent.readerMaxBytes) {
+    const result = { content: decodeResourceText(response.bytes, response.mediaType, response.charset), sourceUrl: response.sourceUrl, resolvedUrl: response.resolvedUrl };
+    if (Buffer.byteLength(JSON.stringify(result)) > this.resourceContent.readerLimit(resource)) {
       throw new HttpException('Reading content exceeds the transfer limit', HttpStatus.PAYLOAD_TOO_LARGE);
     }
     return result;
@@ -119,7 +120,7 @@ export class CatalogService {
       return this.normalize(await this.koha.createBiblio(this.toKohaRecord(record)));
     } catch (error: unknown) {
       throw this.mapKohaError(error);
-    }
+    } finally { this.hybridCache.clear(); }
   }
 
   async updateBook(id: number, record: CatalogWriteDto): Promise<Book> {
@@ -130,7 +131,7 @@ export class CatalogService {
       return this.normalize(await this.koha.getBiblio(id));
     } catch (error: unknown) {
       throw this.mapKohaError(error);
-    }
+    } finally { this.hybridCache.clear(); }
   }
 
   async deleteBook(id: number): Promise<void> {
@@ -138,7 +139,7 @@ export class CatalogService {
       await this.koha.deleteBiblio(id);
     } catch (error: unknown) {
       throw this.mapKohaError(error);
-    }
+    } finally { this.hybridCache.clear(); }
   }
 
   async searchBooks(

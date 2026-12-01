@@ -11,6 +11,11 @@ describe('validateEnvironment', () => {
     expect(validateEnvironment(baseEnvironment)).toEqual(baseEnvironment);
   });
 
+  it('supports an explicit Gutenberg mirror opt-out and rejects flag typos', () => {
+    expect(validateEnvironment({ ...baseEnvironment, GUTENBERG_MIRROR_FALLBACK: '0' })).toBeDefined();
+    expect(() => validateEnvironment({ ...baseEnvironment, GUTENBERG_MIRROR_FALLBACK: 'false' })).toThrow('GUTENBERG_MIRROR_FALLBACK');
+  });
+
   it('accepts only a base64-encoded 32-byte chat history key', () => {
     const key = Buffer.alloc(32, 1).toString('base64');
     expect(validateEnvironment({ ...baseEnvironment, CHAT_HISTORY_ENCRYPTION_KEY: key }))

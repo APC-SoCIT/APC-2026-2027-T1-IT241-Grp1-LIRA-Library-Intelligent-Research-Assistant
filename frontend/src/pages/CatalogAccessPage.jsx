@@ -13,7 +13,7 @@ export default function CatalogAccessPage() {
   }
 
   if (session) {
-    return <OpacPage user={session?.user} bookId={searchParams.get('book')} />
+    return <OpacPage key={session.user.id} user={session?.user} bookId={searchParams.get('book')} />
   }
 
   return (

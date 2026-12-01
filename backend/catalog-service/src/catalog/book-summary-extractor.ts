@@ -5,6 +5,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { posix } from 'node:path';
 import { createWorker } from 'tesseract.js';
 import { ResourceFormat } from './resource.types';
+import { decodeResourceText } from './resource-text';
 
 const MAX_SOURCE_TEXT_CHARACTERS = 600_000;
 const MAX_EPUB_TEXT_BYTES = 64 * 1024 * 1024;
@@ -71,12 +72,12 @@ const xmlParser = new XMLParser({
 
 @Injectable()
 export class BookSummaryExtractor {
-  async extract(bytes: Buffer, format: ResourceFormat, language: string | null): Promise<string> {
+  async extract(bytes: Buffer, format: ResourceFormat, language: string | null, charset?: string): Promise<string> {
     let text: string;
     if (format === 'text') {
-      text = bytes.toString('utf8');
+      text = decodeResourceText(bytes, 'text/plain', charset);
     } else if (format === 'html') {
-      text = cleanMarkup(bytes.toString('utf8'));
+      text = cleanMarkup(decodeResourceText(bytes, 'text/html', charset));
     } else if (format === 'epub') {
       text = extractEpubText(bytes);
     } else if (format === 'pdf') {

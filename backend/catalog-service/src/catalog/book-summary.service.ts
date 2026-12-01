@@ -79,13 +79,15 @@ export class BookSummaryService {
   }
 
   async generateSummary(bookId: number, resourceId: string, userId: string): Promise<PublicBookSummary> {
+    const approved = await this.getSummary(bookId, resourceId);
+    if (approved?.status === 'approved' && (approved.summary || approved.synopsis)) return approved;
     const book = await this.catalog.getBook(bookId);
     const resource = book.resources.find((entry) => entry.id === resourceId);
     if (!resource || !resource.contentUrl || !this.isSupportedFormat(resource.format)) {
       throw new BadRequestException('This ebook resource cannot be summarized.');
     }
 
-    const bytes = await this.readResource(book, resourceId);
+    const { bytes, charset } = await this.readResource(book, resourceId);
     const sourceHash = createHash('sha256').update(bytes).digest('hex');
     const generationToken = randomUUID();
     const claimed = await this.rest<BookSummaryRow>('rpc/claim_book_summary_generation', {}, 'POST', {
@@ -105,7 +107,7 @@ export class BookSummaryService {
     }
 
     try {
-      const sourceText = await this.extractor.extract(bytes, resource.format, book.language);
+      const sourceText = await this.extractor.extract(bytes, resource.format, book.language, charset);
       const generated = await this.summarize(book, sourceText, 'both');
       const updated = await this.rest<BookSummaryRow>('book_summaries', {
         id: `eq.${summary.id}`,
@@ -186,8 +188,8 @@ export class BookSummaryService {
     }
 
     const target = input.target ?? 'both';
-    const bytes = await this.readResource(book, existing.resource_id);
-    const sourceText = await this.extractor.extract(bytes, resource.format, book.language);
+    const { bytes, charset } = await this.readResource(book, existing.resource_id);
+    const sourceText = await this.extractor.extract(bytes, resource.format, book.language, charset);
     const generated = await this.summarize(
       book,
       sourceText,
@@ -215,7 +217,7 @@ export class BookSummaryService {
     return this.toPublicSummary(updated[0]);
   }
 
-  private async readResource(book: Book, resourceId: string): Promise<Buffer> {
+  private async readResource(book: Book, resourceId: string): Promise<{ bytes: Buffer; charset?: string }> {
     const resource = book.resources.find((entry) => entry.id === resourceId);
     if (!resource) throw new NotFoundException('Ebook resource not found.');
     const content = await this.catalog.getResourceContent(book.id, resourceId);
@@ -234,7 +236,7 @@ export class BookSummaryService {
       content.cancel();
     }
     if (totalBytes === 0) throw new BadRequestException('This ebook resource is empty.');
-    return Buffer.concat(chunks, totalBytes);
+    return { bytes: Buffer.concat(chunks, totalBytes), charset: content.charset };
   }
 
   private async summarize(
