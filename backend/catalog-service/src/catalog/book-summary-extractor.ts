@@ -7,10 +7,10 @@ import { createWorker } from 'tesseract.js';
 import { ResourceFormat } from './resource.types';
 import { decodeResourceText } from './resource-text';
 
-const MAX_SOURCE_TEXT_CHARACTERS = 600_000;
 const MAX_EPUB_TEXT_BYTES = 64 * 1024 * 1024;
 const MAX_OCR_PAGES = 200;
 const MIN_TEXT_PAGE_CHARACTERS = 60;
+const CHAPTER_HEADING = /^\s*(?:(?:chapter|chap\.?|part|book|section)\s+(?:\d+|[ivxlcdm]+|[a-z]+)(?:\b.*)?|prologue|epilogue|foreword|preface|introduction|conclusion|afterword)\s*$/i;
 
 interface PdfTextItem {
   str?: string;
@@ -73,28 +73,29 @@ const xmlParser = new XMLParser({
 @Injectable()
 export class BookSummaryExtractor {
   async extract(bytes: Buffer, format: ResourceFormat, language: string | null, charset?: string): Promise<string> {
-    let text: string;
+    return (await this.extractChapters(bytes, format, language, charset)).join('\n\n');
+  }
+
+  async extractChapters(bytes: Buffer, format: ResourceFormat, language: string | null, charset?: string): Promise<string[]> {
+    let chapters: string[];
     if (format === 'text') {
-      text = decodeResourceText(bytes, 'text/plain', charset);
+      chapters = [decodeResourceText(bytes, 'text/plain', charset)];
     } else if (format === 'html') {
-      text = cleanMarkup(decodeResourceText(bytes, 'text/html', charset));
+      chapters = [cleanMarkup(decodeResourceText(bytes, 'text/html', charset))];
     } else if (format === 'epub') {
-      text = extractEpubText(bytes);
+      chapters = extractEpubChapters(bytes);
     } else if (format === 'pdf') {
-      text = await this.extractPdfText(bytes, language);
+      chapters = await this.extractPdfChapters(bytes, language);
     } else {
       throw new BadRequestException('This ebook format cannot be summarized.');
     }
 
-    const normalized = normalizeText(text);
-    if (!normalized) throw new BadRequestException('No readable text was found in this ebook.');
-    if (normalized.length > MAX_SOURCE_TEXT_CHARACTERS) {
-      throw new BadRequestException('This ebook exceeds the automatic summary size limit.');
-    }
+    const normalized = chapters.flatMap((chapter) => splitChapterHeadings(normalizeText(chapter))).filter(Boolean);
+    if (normalized.length === 0) throw new BadRequestException('No readable text was found in this ebook.');
     return normalized;
   }
 
-  private async extractPdfText(bytes: Buffer, language: string | null): Promise<string> {
+  private async extractPdfChapters(bytes: Buffer, language: string | null): Promise<string[]> {
     if (typeof globalThis.DOMMatrix === 'undefined') Reflect.set(globalThis, 'DOMMatrix', DOMMatrix);
     if (typeof globalThis.ImageData === 'undefined') Reflect.set(globalThis, 'ImageData', ImageData);
     if (typeof globalThis.Path2D === 'undefined') Reflect.set(globalThis, 'Path2D', Path2D);
@@ -146,11 +147,15 @@ export class BookSummaryExtractor {
       await loadingTask.destroy();
     }
 
-    return pages.join('\n\n');
+    return pages;
   }
 }
 
 export function extractEpubText(bytes: Buffer): string {
+  return extractEpubChapters(bytes).join('\n\n');
+}
+
+function extractEpubChapters(bytes: Buffer): string[] {
   let zip: AdmZip;
   try {
     zip = new AdmZip(bytes);
@@ -183,7 +188,7 @@ export function extractEpubText(bytes: Buffer): string {
     const href = item['@_href'];
     return typeof id === 'string' && typeof href === 'string' ? [[id, href] as const] : [];
   }));
-  const textParts: string[] = [];
+  const chapters: string[] = [];
   let totalContentBytes = 0;
 
   for (const itemRef of itemRefs) {
@@ -199,11 +204,11 @@ export function extractEpubText(bytes: Buffer): string {
     if (totalContentBytes > MAX_EPUB_TEXT_BYTES) {
       throw new BadRequestException('This EPUB exceeds the automatic summary size limit.');
     }
-    textParts.push(cleanMarkup(entry.getData().toString('utf8')));
+    chapters.push(cleanMarkup(entry.getData().toString('utf8')));
   }
 
-  if (textParts.length === 0) throw new BadRequestException('This EPUB contains no readable chapters.');
-  return textParts.join('\n\n');
+  if (chapters.length === 0) throw new BadRequestException('This EPUB contains no readable chapters.');
+  return chapters;
 }
 
 function parseXml(xml: string): Record<string, unknown> {
@@ -272,6 +277,23 @@ function normalizeText(value: string): string {
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function splitChapterHeadings(value: string): string[] {
+  const chapters: string[] = [];
+  let current: string[] = [];
+  let hasText = false;
+  for (const line of value.split('\n')) {
+    if (CHAPTER_HEADING.test(line) && hasText) {
+      chapters.push(current.join('\n').trim());
+      current = [];
+      hasText = false;
+    }
+    current.push(line);
+    if (line.trim()) hasText = true;
+  }
+  if (hasText) chapters.push(current.join('\n').trim());
+  return chapters.filter(Boolean);
 }
 
 function ocrLanguage(language: string | null): string {

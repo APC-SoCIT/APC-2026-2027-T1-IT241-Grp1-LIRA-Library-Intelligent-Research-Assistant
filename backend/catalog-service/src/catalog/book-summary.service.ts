@@ -14,6 +14,8 @@ import { BookSummaryStatus, RegenerateBookSummaryDto, ReviewBookSummaryDto } fro
 const DAILY_GENERATION_LIMIT = 3;
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 const SUMMARY_CHUNK_CHARACTERS = 60000;
+const SUMMARY_CHARACTERS_PER_USE = 600_000;
+const MAX_REDUCTION_SUMMARIES = 6;
 
 interface BookSummaryRow {
   id: string;
@@ -24,6 +26,8 @@ interface BookSummaryRow {
   source_language: string;
   summary: string | null;
   synopsis: string | null;
+  summary_source: SummaryContentSource;
+  synopsis_source: SummaryContentSource;
   status: BookSummaryStatus;
   generation_token: string;
   generated_by: string | null;
@@ -35,6 +39,8 @@ interface BookSummaryRow {
   created_at: string;
   updated_at: string;
 }
+
+type SummaryContentSource = 'ai' | 'librarian' | 'unknown';
 
 interface OpenRouterResponse {
   choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
@@ -48,6 +54,8 @@ export interface PublicBookSummary {
   sourceLanguage: string;
   summary: string | null;
   synopsis: string | null;
+  summarySource: SummaryContentSource;
+  synopsisSource: SummaryContentSource;
   status: BookSummaryStatus;
   generatedAt: string;
   reviewedAt: string | null;
@@ -89,6 +97,9 @@ export class BookSummaryService {
 
     const { bytes, charset } = await this.readResource(book, resourceId);
     const sourceHash = createHash('sha256').update(bytes).digest('hex');
+    const chapters = await this.extractor.extractChapters(bytes, resource.format, book.language, charset);
+    const sourceCharacters = chapters.reduce((total, chapter) => total + chapter.length, 0);
+    const usageCost = Math.ceil(sourceCharacters / SUMMARY_CHARACTERS_PER_USE);
     const generationToken = randomUUID();
     const claimed = await this.rest<BookSummaryRow>('rpc/claim_book_summary_generation', {}, 'POST', {
       p_book_id: bookId,
@@ -99,6 +110,7 @@ export class BookSummaryService {
       p_user_id: userId,
       p_generation_token: generationToken,
       p_daily_limit: DAILY_GENERATION_LIMIT,
+      p_usage_cost: usageCost,
     });
     const summary = claimed[0];
     if (!summary) throw new ServiceUnavailableException('The summary request could not be claimed.');
@@ -107,8 +119,7 @@ export class BookSummaryService {
     }
 
     try {
-      const sourceText = await this.extractor.extract(bytes, resource.format, book.language, charset);
-      const generated = await this.summarize(book, sourceText, 'both');
+      const generated = await this.summarize(book, chapters, 'both');
       const updated = await this.rest<BookSummaryRow>('book_summaries', {
         id: `eq.${summary.id}`,
         generation_token: `eq.${generationToken}`,
@@ -117,6 +128,8 @@ export class BookSummaryService {
       }, 'PATCH', {
         summary: generated.summary,
         synopsis: generated.synopsis,
+        summary_source: 'ai',
+        synopsis_source: 'ai',
         status: 'pending_review',
         updated_at: new Date().toISOString(),
       });
@@ -158,8 +171,14 @@ export class BookSummaryService {
       updated_at: `eq.${input.expectedUpdatedAt}`,
       select: '*',
     }, 'PATCH', {
-      ...(input.summary !== undefined ? { summary: input.summary } : {}),
-      ...(input.synopsis !== undefined ? { synopsis: input.synopsis } : {}),
+      ...(input.summary !== undefined ? {
+        summary: input.summary,
+        summary_source: input.summary === existing.summary ? existing.summary_source : 'librarian',
+      } : {}),
+      ...(input.synopsis !== undefined ? {
+        synopsis: input.synopsis,
+        synopsis_source: input.synopsis === existing.synopsis ? existing.synopsis_source : 'librarian',
+      } : {}),
       status: input.action === 'approve' ? 'approved' : 'rejected',
       reviewed_by: librarianId,
       reviewed_at: new Date().toISOString(),
@@ -189,10 +208,10 @@ export class BookSummaryService {
 
     const target = input.target ?? 'both';
     const { bytes, charset } = await this.readResource(book, existing.resource_id);
-    const sourceText = await this.extractor.extract(bytes, resource.format, book.language, charset);
+    const chapters = await this.extractor.extractChapters(bytes, resource.format, book.language, charset);
     const generated = await this.summarize(
       book,
-      sourceText,
+      chapters,
       target,
       input.reviewerNote ?? undefined,
       existing.synopsis ?? undefined,
@@ -204,8 +223,14 @@ export class BookSummaryService {
       reviewed_by: librarianId,
       updated_at: new Date().toISOString(),
     };
-    if (target === 'both' || target === 'synopsis') patch.synopsis = generated.synopsis;
-    if (target === 'both' || target === 'summary') patch.summary = generated.summary;
+    if (target === 'both' || target === 'synopsis') {
+      patch.synopsis = generated.synopsis;
+      patch.synopsis_source = 'ai';
+    }
+    if (target === 'both' || target === 'summary') {
+      patch.summary = generated.summary;
+      patch.summary_source = 'ai';
+    }
 
     const updated = await this.rest<BookSummaryRow>('book_summaries', {
       id: `eq.${summaryId}`,
@@ -241,13 +266,13 @@ export class BookSummaryService {
 
   private async summarize(
     book: Book,
-    text: string,
+    chapters: string[],
     target: 'both' | 'synopsis' | 'summary' = 'both',
     reviewerNote?: string,
     previousSynopsis?: string,
     previousSummary?: string,
   ): Promise<{ synopsis: string; summary: string }> {
-    const chunks = this.splitIntoChunks(text);
+    const chunks = this.splitIntoChunks(chapters);
     let finalText: string;
     if (chunks.length === 1) {
       finalText = await this.requestSummary(book, chunks[0], true, target, reviewerNote, previousSynopsis, previousSummary);
@@ -256,12 +281,32 @@ export class BookSummaryService {
       for (const [index, chunk] of chunks.entries()) {
         partialSummaries.push(await this.requestSummary(
           book,
-          `Part ${index + 1} of ${chunks.length}:\n${chunk}`,
+          `Chapter or section ${index + 1} of ${chunks.length}:\n${chunk}`,
           false,
           target,
         ));
       }
-      finalText = await this.requestSummary(book, partialSummaries.join('\n\n'), true, target, reviewerNote, previousSynopsis, previousSummary);
+      while (partialSummaries.length > MAX_REDUCTION_SUMMARIES) {
+        const reducedSummaries: string[] = [];
+        for (let index = 0; index < partialSummaries.length; index += MAX_REDUCTION_SUMMARIES) {
+          reducedSummaries.push(await this.requestSummary(
+            book,
+            partialSummaries.slice(index, index + MAX_REDUCTION_SUMMARIES).join('\n\n'),
+            false,
+            target,
+          ));
+        }
+        partialSummaries.splice(0, partialSummaries.length, ...reducedSummaries);
+      }
+      finalText = await this.requestSummary(
+        book,
+        partialSummaries.join('\n\n'),
+        true,
+        target,
+        reviewerNote,
+        previousSynopsis,
+        previousSummary,
+      );
     }
 
     let synopsis = '';
@@ -388,19 +433,30 @@ export class BookSummaryService {
         : '';
   }
 
-  private splitIntoChunks(text: string): string[] {
+  private splitIntoChunks(chapters: string[]): string[] {
     const chunks: string[] = [];
-    let start = 0;
-    while (start < text.length) {
-      let end = Math.min(start + SUMMARY_CHUNK_CHARACTERS, text.length);
-      if (end < text.length) {
-        const paragraphEnd = text.lastIndexOf('\n', end);
-        if (paragraphEnd > start + SUMMARY_CHUNK_CHARACTERS / 2) end = paragraphEnd;
+    let current = '';
+    for (const chapter of chapters) {
+      let start = 0;
+      while (start < chapter.length) {
+        let end = Math.min(start + SUMMARY_CHUNK_CHARACTERS, chapter.length);
+        if (end < chapter.length) {
+          const paragraphEnd = chapter.lastIndexOf('\n', end);
+          if (paragraphEnd > start + SUMMARY_CHUNK_CHARACTERS / 2) end = paragraphEnd;
+        }
+        const part = chapter.slice(start, end).trim();
+        if (part) {
+          if (current && current.length + part.length + 2 > SUMMARY_CHUNK_CHARACTERS) {
+            chunks.push(current);
+            current = '';
+          }
+          current = current ? `${current}\n\n${part}` : part;
+        }
+        start = end;
       }
-      chunks.push(text.slice(start, end).trim());
-      start = end;
     }
-    return chunks.filter(Boolean);
+    if (current) chunks.push(current);
+    return chunks;
   }
 
   private async markGenerationFailed(summaryId: string, generationToken: string): Promise<void> {
@@ -429,6 +485,8 @@ export class BookSummaryService {
       sourceLanguage: row.source_language,
       summary: row.summary,
       synopsis: row.synopsis,
+      summarySource: row.summary_source ?? 'unknown',
+      synopsisSource: row.synopsis_source ?? 'unknown',
       status: row.status,
       generatedAt: row.generated_at,
       reviewedAt: row.reviewed_at,
@@ -482,7 +540,7 @@ export class BookSummaryService {
     const responseText = await response.text();
     if (!response.ok) {
       if (responseText.includes('Daily summary generation limit reached.')) {
-        throw new HttpException('You have reached the limit of 3 new summaries today. Try again tomorrow.', HttpStatus.TOO_MANY_REQUESTS);
+        throw new HttpException('You have reached your daily summary-use limit. Try again tomorrow.', HttpStatus.TOO_MANY_REQUESTS);
       }
       this.logger.error(`Book summary storage returned HTTP ${response.status}`);
       throw new ServiceUnavailableException('Book summary storage request failed.');

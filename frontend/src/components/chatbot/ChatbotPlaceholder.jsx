@@ -311,13 +311,24 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
                 ? t('chatbotSummaryVerified')
                 : t('chatbotSummaryPending')
               if (!summary.summary && !summary.synopsis) {
-                content = `${verification} The summary is not available yet.`
+                content = `${verification} ${t('chatbotSummaryUnavailableYet')}`
               } else {
-                const full = summary.summary || summary.synopsis || ''
-                const lead = summary.synopsis || full.match(/^.{1,220}?[.!?](?:\s|$)/s)?.[0]?.trim() || full.slice(0, 180)
-                content = `${verification}\n\n${lead}`
+                const synopsis = summary.synopsis || ''
+                const full = summary.summary || ''
+                const lead = synopsis || full.match(/^.{1,220}?[.!?](?:\s|$)/s)?.[0]?.trim() || full.slice(0, 180)
+                const leadSource = synopsis ? summary.synopsisSource : summary.summarySource
+                const leadOrigin = leadSource === 'librarian'
+                  ? t('chatbotSummaryAddedByLibrarian')
+                  : leadSource === 'ai' ? t('chatbotSummaryAIGenerated') : ''
+                const leadLabel = synopsis ? t('chatbotSummarySynopsisLabel') : t('chatbotSummaryFullLabel')
+                const fullOrigin = summary.summarySource === 'librarian'
+                  ? t('chatbotSummaryAddedByLibrarian')
+                  : summary.summarySource === 'ai' ? t('chatbotSummaryAIGenerated') : ''
+                content = `${verification}\n\n${leadLabel}${leadOrigin ? ` — ${leadOrigin}` : ''}:\n${lead}`
                 summaryMessage = {
-                  details: full && full !== lead ? full : '',
+                  details: full && full !== lead
+                    ? `${t('chatbotSummaryFullLabel')}${fullOrigin ? ` — ${fullOrigin}` : ''}:\n${full}`
+                    : '',
                   feedbackId: summary.id,
                   feedbackSource: 'summary',
                 }
@@ -729,7 +740,7 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
                               ) : message.content}
                             </p>
                             {message.bullets?.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{message.bullets.map((bullet, bulletIndex) => <li key={`${index}-${bulletIndex}`}>{bullet}</li>)}</ul>}
-                            {message.details && <div className="mt-2"><button type="button" onClick={() => setExpandedMessages((current) => ({ ...current, [index]: !current[index] }))} aria-expanded={Boolean(expandedMessages[index])} className="font-semibold text-[#003A70] underline underline-offset-2">{expandedMessages[index] ? 'Show less' : 'Show more'}</button>{expandedMessages[index] && <p className="mt-2 whitespace-pre-wrap">{message.details}</p>}</div>}
+                            {message.details && <div className="mt-2"><button type="button" onClick={() => setExpandedMessages((current) => ({ ...current, [index]: !current[index] }))} aria-expanded={Boolean(expandedMessages[index])} className="font-semibold text-[#003A70] underline underline-offset-2">{expandedMessages[index] ? t('showLess') : t('readMore')}</button>{expandedMessages[index] && <p className="mt-2 whitespace-pre-wrap">{message.details}</p>}</div>}
                             {userId && message.feedbackId && <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-current/15 pt-2 text-xs"><span>Was this helpful?</span><button type="button" disabled={feedbackByResponse[message.feedbackId] === 'sending' || feedbackByResponse[message.feedbackId] === 'sent'} onClick={() => leaveFeedback(message, 'too_long')} className="underline underline-offset-2 disabled:opacity-50">Too long</button><button type="button" disabled={feedbackByResponse[message.feedbackId] === 'sending' || feedbackByResponse[message.feedbackId] === 'sent'} onClick={() => leaveFeedback(message, 'not_helpful')} className="underline underline-offset-2 disabled:opacity-50">Not helpful</button>{feedbackByResponse[message.feedbackId] === 'sent' && <span role="status">Thanks for the feedback.</span>}{feedbackByResponse[message.feedbackId] === 'error' && <span role="alert">Could not send feedback. Please try again.</span>}</div>}
                             {message.matchedKnowledge?.length > 0 && (
                               <div className="mt-2 border-t border-current/15 pt-2 text-xs">
