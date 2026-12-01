@@ -220,6 +220,14 @@ export function reviewBookSummary(id, input) {
   })
 }
 
+export function updateBookSummaryProvenance(id, input) {
+  return authenticatedLiraRequest(`/librarian/book-summaries/${encodeURIComponent(id)}/provenance`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
 export function regenerateBookSummary(id, input) {
   return authenticatedLiraRequest(`/librarian/book-summaries/${encodeURIComponent(id)}/regenerate`, {
     method: 'POST',

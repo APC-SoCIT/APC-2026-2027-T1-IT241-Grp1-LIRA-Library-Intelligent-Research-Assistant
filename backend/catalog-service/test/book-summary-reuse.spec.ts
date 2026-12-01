@@ -4,7 +4,7 @@ import { BookSummaryExtractor } from '../src/catalog/book-summary-extractor';
 import { CatalogService } from '../src/catalog/catalog.service';
 import { ResourceContentService } from '../src/catalog/resource-content.service';
 
-describe('Approved summary reuse during content outages', () => {
+describe('Available summary reuse during content outages', () => {
   const originalFetch = global.fetch;
   const resourceId = 'a'.repeat(64);
   const row = { id: 'summary-id', book_id: 440, resource_id: resourceId, book_title: 'Pride and Prejudice',
@@ -23,18 +23,18 @@ describe('Approved summary reuse during content outages', () => {
   });
   afterEach(() => { global.fetch = originalFetch; });
 
-  it('returns approved text without contacting Koha, mirrors, the AI provider, or the generation claim', async () => {
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify([row]) }) as jest.Mock;
+  it.each(['approved', 'generated', 'pending_review', 'failed'])('returns complete %s text without contacting Koha, mirrors, the AI provider, or the generation claim', async status => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify([{ ...row, status }]) }) as jest.Mock;
     await expect(service.generateSummary(440, resourceId, 'student-id')).resolves.toMatchObject({
-      status: 'approved', summary: row.summary, synopsis: row.synopsis, resourceId,
+      status, summary: row.summary, synopsis: row.synopsis, resourceId,
     });
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(getBook).not.toHaveBeenCalled();
     expect(getResourceContent).not.toHaveBeenCalled();
   });
 
-  it.each(['pending_review', 'failed', 'rejected'])('does not treat %s as approved reusable text', async status => {
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify([{ ...row, status }]) }) as jest.Mock;
+  it('does not treat rejected text as reusable', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify([{ ...row, status: 'rejected' }]) }) as jest.Mock;
     await expect(service.generateSummary(440, resourceId, 'student-id')).rejects.toThrow('Koha unavailable');
     expect(getBook).toHaveBeenCalledWith(440);
   });

@@ -4,7 +4,9 @@ import { FiArrowLeft, FiCheck, FiExternalLink, FiFileText, FiLogOut, FiRefreshCw
 import LibrarianNavigation from '../components/admin/LibrarianNavigation'
 import { useAuth } from '../hooks/useAuth'
 import { signOut } from '../services/authService'
-import { getCatalogProfileRole, listBookSummaries, regenerateBookSummary, reviewBookSummary } from '../services/catalogService'
+import {
+  getCatalogProfileRole, listBookSummaries, regenerateBookSummary, reviewBookSummary, updateBookSummaryProvenance,
+} from '../services/catalogService'
 
 const updatedLabel = (value) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 const statusFilters = [
@@ -30,6 +32,8 @@ export default function LibrarianBookSummariesPage() {
   const [selectedId, setSelectedId] = useState('')
   const [draft, setDraft] = useState('')
   const [synopsisDraft, setSynopsisDraft] = useState('')
+  const [summarySourceDraft, setSummarySourceDraft] = useState('unknown')
+  const [synopsisSourceDraft, setSynopsisSourceDraft] = useState('unknown')
   const [reviewerNote, setReviewerNote] = useState('')
   const [promptTarget, setPromptTarget] = useState('both')
   const [loadState, setLoadState] = useState('loading')
@@ -37,7 +41,12 @@ export default function LibrarianBookSummariesPage() {
   const [status, setStatus] = useState(null)
   const [reloadKey, setReloadKey] = useState(0)
   const selected = summaries.find((summary) => summary.id === selectedId)
-  const dirty = Boolean(selected && (draft !== (selected.summary || '') || synopsisDraft !== (selected.synopsis || '') || reviewerNote !== (selected.reviewerNote || '')))
+  const textDirty = Boolean(selected && (draft !== (selected.summary || '') || synopsisDraft !== (selected.synopsis || '')))
+  const provenanceDirty = Boolean(selected && (
+    summarySourceDraft !== (selected.summarySource || 'unknown')
+    || synopsisSourceDraft !== (selected.synopsisSource || 'unknown')
+  ))
+  const dirty = Boolean(selected && (textDirty || provenanceDirty || reviewerNote !== (selected.reviewerNote || '')))
 
   useEffect(() => {
     let active = true
@@ -47,6 +56,8 @@ export default function LibrarianBookSummariesPage() {
     setSelectedId('')
     setDraft('')
     setSynopsisDraft('')
+    setSummarySourceDraft('unknown')
+    setSynopsisSourceDraft('unknown')
     setReviewerNote('')
     setLoadState('loading')
     if (!userId) return () => { active = false }
@@ -71,6 +82,8 @@ export default function LibrarianBookSummariesPage() {
         setSelectedId(items[0]?.id || '')
         setDraft(items[0]?.summary || '')
         setSynopsisDraft(items[0]?.synopsis || '')
+        setSummarySourceDraft(items[0]?.summarySource || 'unknown')
+        setSynopsisSourceDraft(items[0]?.synopsisSource || 'unknown')
         setLoadState('ready')
       } catch (error) {
         if (!active) return
@@ -91,6 +104,8 @@ export default function LibrarianBookSummariesPage() {
     setSelectedId(summary.id)
     setDraft(summary.summary || '')
     setSynopsisDraft(summary.synopsis || '')
+    setSummarySourceDraft(summary.summarySource || 'unknown')
+    setSynopsisSourceDraft(summary.synopsisSource || 'unknown')
     setReviewerNote('')
     setStatus(null)
   }
@@ -116,6 +131,12 @@ export default function LibrarianBookSummariesPage() {
         action,
         ...(draft.trim() ? { summary: draft.trim() } : {}),
         ...(synopsisDraft.trim() ? { synopsis: synopsisDraft.trim() } : {}),
+        ...(summarySourceDraft !== (selected.summarySource || 'unknown') && summarySourceDraft !== 'unknown'
+          ? { summarySource: summarySourceDraft }
+          : {}),
+        ...(synopsisSourceDraft !== (selected.synopsisSource || 'unknown') && synopsisSourceDraft !== 'unknown'
+          ? { synopsisSource: synopsisSourceDraft }
+          : {}),
         reviewerNote: reviewerNote.trim() || null,
         expectedUpdatedAt: selected.updatedAt,
       })
@@ -128,6 +149,8 @@ export default function LibrarianBookSummariesPage() {
       setSelectedId(next?.id || '')
       setDraft(next?.summary || '')
       setSynopsisDraft(next?.synopsis || '')
+      setSummarySourceDraft(next?.summarySource || 'unknown')
+      setSynopsisSourceDraft(next?.synopsisSource || 'unknown')
       setReviewerNote('')
       setStatus({ type: 'success', message: action === 'approve' ? 'Summary approved and published.' : 'Summary rejected.' })
     } catch (error) {
@@ -139,8 +162,41 @@ export default function LibrarianBookSummariesPage() {
     }
   }
 
+  async function saveAttribution() {
+    if (!selected || saving || !provenanceDirty || textDirty) return
+    const requestUser = userId
+    setSaving(true)
+    setStatus(null)
+    try {
+      const updated = await updateBookSummaryProvenance(selected.id, {
+        ...(summarySourceDraft !== (selected.summarySource || 'unknown') && summarySourceDraft !== 'unknown'
+          ? { summarySource: summarySourceDraft }
+          : {}),
+        ...(synopsisSourceDraft !== (selected.synopsisSource || 'unknown') && synopsisSourceDraft !== 'unknown'
+          ? { synopsisSource: synopsisSourceDraft }
+          : {}),
+        expectedUpdatedAt: selected.updatedAt,
+      })
+      if (currentUser.current !== requestUser) return
+      setSummaries((current) => current.map((summary) => summary.id === updated.id ? updated : summary))
+      setSummarySourceDraft(updated.summarySource)
+      setSynopsisSourceDraft(updated.synopsisSource)
+      setStatus({ type: 'success', message: 'Summary attribution updated.' })
+    } catch (error) {
+      if (currentUser.current === requestUser) {
+        setStatus({ type: 'error', message: error.message || 'Could not update summary attribution.', conflict: error.status === 409 })
+      }
+    } finally {
+      if (currentUser.current === requestUser) setSaving(false)
+    }
+  }
+
   async function promptAgain() {
     if (!selected || saving) return
+    if (provenanceDirty) {
+      setStatus({ type: 'error', message: 'Save attribution changes before regenerating this summary.' })
+      return
+    }
     const requestUser = userId
     setSaving(true)
     setStatus(null)
@@ -154,6 +210,8 @@ export default function LibrarianBookSummariesPage() {
       setSummaries((current) => current.map((summary) => summary.id === selected.id ? regenerated : summary))
       setDraft(regenerated?.summary || '')
       setSynopsisDraft(regenerated?.synopsis || '')
+      setSummarySourceDraft(regenerated?.summarySource || 'unknown')
+      setSynopsisSourceDraft(regenerated?.synopsisSource || 'unknown')
       setReviewerNote('')
       setStatus({ type: 'success', message: 'Summary regenerated.' })
     } catch (error) {
@@ -249,6 +307,30 @@ export default function LibrarianBookSummariesPage() {
                 </a>
               </div>
             </dl>
+            {(selected.synopsis?.trim() || selected.summary?.trim()) && <section className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
+              <h3 className="text-sm font-bold text-slate-800">Content attribution</h3>
+              <p className="mt-1 text-xs text-slate-600">Correct who wrote each saved field. This changes attribution only, not the text.</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {selected.synopsis?.trim() && <label className="block text-sm font-semibold text-slate-700">Short synopsis credited to
+                  <select value={synopsisSourceDraft} onChange={(event) => setSynopsisSourceDraft(event.target.value)} disabled={saving || selected.status === 'generating'}>
+                    <option value="unknown" disabled>Unknown / not recorded</option>
+                    <option value="ai">AI-generated</option>
+                    <option value="librarian">Added by librarian</option>
+                  </select>
+                </label>}
+                {selected.summary?.trim() && <label className="block text-sm font-semibold text-slate-700">Full summary credited to
+                  <select value={summarySourceDraft} onChange={(event) => setSummarySourceDraft(event.target.value)} disabled={saving || selected.status === 'generating'}>
+                    <option value="unknown" disabled>Unknown / not recorded</option>
+                    <option value="ai">AI-generated</option>
+                    <option value="librarian">Added by librarian</option>
+                  </select>
+                </label>}
+              </div>
+              {textDirty && <p className="mt-3 text-xs text-amber-700">Save or discard text edits before changing attribution.</p>}
+              <button type="button" onClick={saveAttribution} disabled={saving || !provenanceDirty || textDirty || selected.status === 'generating'} className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[#004B87] bg-white px-4 py-2 text-sm font-semibold text-[#004B87] hover:bg-[#e8f0fa] disabled:opacity-50">
+                {saving ? 'Saving…' : 'Save attribution'}
+              </button>
+            </section>}
             {selected.status === 'pending_review' ? <form onSubmit={(event) => { event.preventDefault(); submitReview('approve') }}>
             <fieldset disabled={saving || loadState !== 'ready'} className="space-y-4">
               <label className="block text-sm font-semibold text-slate-700">Short synopsis <span className="font-normal text-slate-500">Shown when students switch to Short synopsis</span>

@@ -9,7 +9,9 @@ import { CatalogService } from './catalog.service';
 import { BookSummaryExtractor } from './book-summary-extractor';
 import { ResourceContentService } from './resource-content.service';
 import { ResourceFormat } from './resource.types';
-import { BookSummaryStatus, RegenerateBookSummaryDto, ReviewBookSummaryDto } from './book-summary.dto';
+import {
+  BookSummaryStatus, RegenerateBookSummaryDto, ReviewBookSummaryDto, UpdateBookSummaryProvenanceDto,
+} from './book-summary.dto';
 
 const DAILY_GENERATION_LIMIT = 3;
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
@@ -82,14 +84,19 @@ export class BookSummaryService {
       limit: '1',
     });
     const summary = rows[0];
-    if (!summary || ['rejected', 'failed'].includes(summary.status)) return null;
+    if (!summary || summary.status === 'rejected') return null;
+    if (summary.status === 'failed' && !summary.summary?.trim() && !summary.synopsis?.trim()) return null;
     return this.toStudentSummary(summary);
   }
 
   async generateSummary(bookId: number, resourceId: string, userId: string): Promise<PublicBookSummary> {
-    const approved = await this.getSummary(bookId, resourceId);
-    if (approved?.status === 'approved' && (approved.summary || approved.synopsis)) return approved;
+    const existing = await this.getSummary(bookId, resourceId);
+    if (existing?.summary?.trim() && existing.synopsis?.trim()) return existing;
     const book = await this.catalog.getBook(bookId);
+    const librarianSynopsis = book.description?.trim() ? book.description : undefined;
+    if (existing?.summary?.trim() && (existing.synopsis?.trim() || librarianSynopsis)) {
+      return this.withLibrarianSynopsis(existing, book.description);
+    }
     const resource = book.resources.find((entry) => entry.id === resourceId);
     if (!resource || !resource.contentUrl || !this.isSupportedFormat(resource.format)) {
       throw new BadRequestException('This ebook resource cannot be summarized.');
@@ -115,26 +122,45 @@ export class BookSummaryService {
     const summary = claimed[0];
     if (!summary) throw new ServiceUnavailableException('The summary request could not be claimed.');
     if (summary.status !== 'generating' || summary.generation_token !== generationToken) {
-      return this.toStudentSummary(summary);
+      return this.withLibrarianSynopsis(this.toStudentSummary(summary), book.description);
     }
 
     try {
-      const generated = await this.summarize(book, chapters, 'both');
+      const synopsis = summary.synopsis?.trim() ? summary.synopsis : librarianSynopsis;
+      const hasSynopsis = Boolean(synopsis?.trim());
+      const hasFullSummary = Boolean(summary.summary?.trim());
+      const target = hasSynopsis
+        ? (hasFullSummary ? null : 'summary')
+        : (hasFullSummary ? 'synopsis' : 'both');
+      if (!target) return this.withLibrarianSynopsis(this.toStudentSummary(summary), book.description);
+
+      const generated = await this.summarize(
+        book,
+        chapters,
+        target,
+        undefined,
+        synopsis,
+        summary.summary ?? undefined,
+      );
       const updated = await this.rest<BookSummaryRow>('book_summaries', {
         id: `eq.${summary.id}`,
         generation_token: `eq.${generationToken}`,
         status: 'eq.generating',
         select: '*',
       }, 'PATCH', {
-        summary: generated.summary,
-        synopsis: generated.synopsis,
-        summary_source: 'ai',
-        synopsis_source: 'ai',
-        status: 'pending_review',
+        ...(target !== 'synopsis' ? {
+          summary: generated.summary,
+          summary_source: 'ai',
+        } : {}),
+        ...(target !== 'summary' ? {
+          synopsis: generated.synopsis,
+          synopsis_source: 'ai',
+        } : {}),
+        status: 'generated',
         updated_at: new Date().toISOString(),
       });
       if (!updated[0]) throw new ServiceUnavailableException('The generated summary could not be saved.');
-      return this.toStudentSummary(updated[0]);
+      return this.withLibrarianSynopsis(this.toStudentSummary(updated[0]), book.description);
     } catch (error) {
       await this.markGenerationFailed(summary.id, generationToken);
       throw error;
@@ -164,6 +190,12 @@ export class BookSummaryService {
     if (input.action === 'approve' && !(input.summary ?? existing.summary)?.trim()) {
       throw new BadRequestException('A summary is required before approval.');
     }
+    if (input.summarySource !== undefined && !(input.summary ?? existing.summary)?.trim()) {
+      throw new BadRequestException('Cannot set attribution for an empty full summary.');
+    }
+    if (input.synopsisSource !== undefined && !(input.synopsis ?? existing.synopsis)?.trim()) {
+      throw new BadRequestException('Cannot set attribution for an empty synopsis.');
+    }
 
     const updated = await this.rest<BookSummaryRow>('book_summaries', {
       id: `eq.${summaryId}`,
@@ -173,12 +205,18 @@ export class BookSummaryService {
     }, 'PATCH', {
       ...(input.summary !== undefined ? {
         summary: input.summary,
-        summary_source: input.summary === existing.summary ? existing.summary_source : 'librarian',
+        summary_source: input.summarySource ?? (input.summary === existing.summary ? existing.summary_source : 'librarian'),
       } : {}),
+      ...(input.summary === undefined && input.summarySource !== undefined
+        ? { summary_source: input.summarySource }
+        : {}),
       ...(input.synopsis !== undefined ? {
         synopsis: input.synopsis,
-        synopsis_source: input.synopsis === existing.synopsis ? existing.synopsis_source : 'librarian',
+        synopsis_source: input.synopsisSource ?? (input.synopsis === existing.synopsis ? existing.synopsis_source : 'librarian'),
       } : {}),
+      ...(input.synopsis === undefined && input.synopsisSource !== undefined
+        ? { synopsis_source: input.synopsisSource }
+        : {}),
       status: input.action === 'approve' ? 'approved' : 'rejected',
       reviewed_by: librarianId,
       reviewed_at: new Date().toISOString(),
@@ -186,6 +224,42 @@ export class BookSummaryService {
       updated_at: new Date().toISOString(),
     });
     if (!updated[0]) throw new ConflictException('This summary changed. Reload the review queue before saving.');
+    return this.toPublicSummary(updated[0]);
+  }
+
+  async updateSummaryProvenance(
+    summaryId: string,
+    input: UpdateBookSummaryProvenanceDto,
+  ): Promise<PublicBookSummary> {
+    if (input.summarySource === undefined && input.synopsisSource === undefined) {
+      throw new BadRequestException('Choose an attribution to update.');
+    }
+
+    const existing = await this.findById(summaryId);
+    if (!existing) throw new NotFoundException('Generated summary not found.');
+    if (existing.status === 'generating' || existing.updated_at !== input.expectedUpdatedAt) {
+      throw new ConflictException('This summary changed. Reload the summary list before updating attribution.');
+    }
+    if (input.summarySource !== undefined && !existing.summary?.trim()) {
+      throw new BadRequestException('Cannot set attribution for an empty full summary.');
+    }
+    if (input.synopsisSource !== undefined && !existing.synopsis?.trim()) {
+      throw new BadRequestException('Cannot set attribution for an empty synopsis.');
+    }
+
+    const updated = await this.rest<BookSummaryRow>('book_summaries', {
+      id: `eq.${summaryId}`,
+      updated_at: `eq.${input.expectedUpdatedAt}`,
+      status: 'neq.generating',
+      select: '*',
+    }, 'PATCH', {
+      ...(input.summarySource !== undefined ? { summary_source: input.summarySource } : {}),
+      ...(input.synopsisSource !== undefined ? { synopsis_source: input.synopsisSource } : {}),
+      updated_at: new Date().toISOString(),
+    });
+    if (!updated[0]) {
+      throw new ConflictException('This summary changed. Reload the summary list before updating attribution.');
+    }
     return this.toPublicSummary(updated[0]);
   }
 
@@ -496,10 +570,18 @@ export class BookSummaryService {
 
   private toStudentSummary(row: BookSummaryRow): PublicBookSummary {
     const summary = this.toPublicSummary(row);
-    if (!['approved', 'pending_review'].includes(row.status)) {
+    if (!['generated', 'approved', 'pending_review', 'generating', 'failed'].includes(row.status)) {
       return { ...summary, summary: null, synopsis: null };
     }
     return summary;
+  }
+
+  private withLibrarianSynopsis(
+    summary: PublicBookSummary,
+    description?: string | null,
+  ): PublicBookSummary {
+    if ((summary.synopsisSource === 'librarian' && summary.synopsis?.trim()) || !description?.trim()) return summary;
+    return { ...summary, synopsis: description, synopsisSource: 'librarian' };
   }
 
   private isSupportedFormat(format: ResourceFormat): boolean {

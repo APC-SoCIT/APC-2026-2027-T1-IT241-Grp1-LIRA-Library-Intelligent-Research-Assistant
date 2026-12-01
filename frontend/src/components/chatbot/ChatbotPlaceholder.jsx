@@ -70,7 +70,7 @@ function formatMessageTime(value, language) {
   return new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit' }).format(date)
 }
 
-export default function ChatbotPlaceholder({ language, currentBook, currentResourceId, books = [], user }) {
+export default function ChatbotPlaceholder({ language, currentBook, currentResourceId, books = [], user, summaryRequest }) {
   const [isOpen, setIsOpen] = useState(false)
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
@@ -92,6 +92,7 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
   const [expandedMessages, setExpandedMessages] = useState({})
   const [feedbackByResponse, setFeedbackByResponse] = useState({})
   const conversationIdRef = useRef('')
+  const handledSummaryRequestRef = useRef(null)
   const saveHistoryRef = useRef(false)
   const messageEndRef = useRef(null)
   const userId = user?.id
@@ -236,7 +237,7 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
     setConversationTitleOverride(normalizedTitle)
   }
 
-  const sendQuestion = async (question, isRetry = false) => {
+  const sendQuestion = async (question, isRetry = false, requestedBook = null) => {
     if (isLoading || isHistoryBusy || (userId && !historyReady)) return
     const shouldSummarize = pendingSummary || isBookSummaryRequest(question)
     const isCitationFollowup = !isRetry && pendingCitation && !shouldSummarize
@@ -296,7 +297,7 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
           setPendingSummary(false)
           content = t('chatbotSummarySignIn')
         } else {
-          const book = findBookForSummary(question, currentBook, books)
+          const book = requestedBook || findBookForSummary(question, currentBook, books)
           if (!book) {
             setPendingSummary(true)
             content = t('chatbotSummaryBook')
@@ -309,14 +310,20 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
               const summary = await requestBookSummary(book.id, resource.id)
               const verification = summary.status === 'approved'
                 ? t('chatbotSummaryVerified')
-                : t('chatbotSummaryPending')
-              if (!summary.summary && !summary.synopsis) {
+                : summary.status === 'pending_review' ? t('chatbotSummaryPending') : ''
+              if (!summary.summary && !summary.synopsis && !book.description?.trim()) {
                 content = `${verification} ${t('chatbotSummaryUnavailableYet')}`
               } else {
-                const synopsis = summary.synopsis || ''
+                const useBookDescription = Boolean(
+                  book.description?.trim()
+                    && !(summary.synopsisSource === 'librarian' && summary.synopsis?.trim()),
+                )
+                const synopsis = useBookDescription ? book.description : summary.synopsis || ''
                 const full = summary.summary || ''
                 const lead = synopsis || full.match(/^.{1,220}?[.!?](?:\s|$)/s)?.[0]?.trim() || full.slice(0, 180)
-                const leadSource = synopsis ? summary.synopsisSource : summary.summarySource
+                const leadSource = synopsis
+                  ? (useBookDescription ? 'librarian' : summary.synopsisSource)
+                  : summary.summarySource
                 const leadOrigin = leadSource === 'librarian'
                   ? t('chatbotSummaryAddedByLibrarian')
                   : leadSource === 'ai' ? t('chatbotSummaryAIGenerated') : ''
@@ -324,7 +331,7 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
                 const fullOrigin = summary.summarySource === 'librarian'
                   ? t('chatbotSummaryAddedByLibrarian')
                   : summary.summarySource === 'ai' ? t('chatbotSummaryAIGenerated') : ''
-                content = `${verification}\n\n${leadLabel}${leadOrigin ? ` — ${leadOrigin}` : ''}:\n${lead}`
+                content = `${verification ? `${verification}\n\n` : ''}${leadLabel}${leadOrigin ? ` — ${leadOrigin}` : ''}:\n${lead}`
                 summaryMessage = {
                   details: full && full !== lead
                     ? `${t('chatbotSummaryFullLabel')}${fullOrigin ? ` — ${fullOrigin}` : ''}:\n${full}`
@@ -395,6 +402,16 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
     const question = input.trim()
     if (question) sendQuestion(question)
   }
+
+  useEffect(() => {
+    if (!summaryRequest || handledSummaryRequestRef.current === summaryRequest) return
+    setIsOpen(true)
+    if (isLoading || isHistoryBusy || (userId && !historyReady)) return
+    handledSummaryRequestRef.current = summaryRequest
+    setIsHistoryOpen(false)
+    setIsSettingsOpen(false)
+    sendQuestion(summaryRequest.question, false, summaryRequest.book)
+  }, [summaryRequest, isLoading, isHistoryBusy, historyReady, userId, sendQuestion])
 
   const leaveFeedback = async (message, reason) => {
     if (!userId || !message.feedbackId || feedbackByResponse[message.feedbackId]) return

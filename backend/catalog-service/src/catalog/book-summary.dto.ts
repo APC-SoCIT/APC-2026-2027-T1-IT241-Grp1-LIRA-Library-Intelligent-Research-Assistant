@@ -1,9 +1,9 @@
 import { Transform } from 'class-transformer';
 import {
-  IsIn, IsISO8601, IsOptional, IsString, Matches, MaxLength, MinLength,
+  IsIn, IsISO8601, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf,
 } from 'class-validator';
 
-export const bookSummaryStatuses = ['generating', 'pending_review', 'approved', 'rejected', 'failed'] as const;
+export const bookSummaryStatuses = ['generating', 'pending_review', 'generated', 'approved', 'rejected', 'failed'] as const;
 export type BookSummaryStatus = (typeof bookSummaryStatuses)[number];
 
 export class BookSummaryResourceDto {
@@ -36,11 +36,32 @@ export class ReviewBookSummaryDto {
   @MaxLength(1200)
   synopsis?: string;
 
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['ai', 'librarian'])
+  summarySource?: 'ai' | 'librarian';
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['ai', 'librarian'])
+  synopsisSource?: 'ai' | 'librarian';
+
   @IsOptional()
   @Transform(({ value }) => typeof value === 'string' ? value.trim() || null : value)
   @IsString()
   @MaxLength(2000)
   reviewerNote?: string | null;
+
+  @IsISO8601({ strict: true })
+  expectedUpdatedAt!: string;
+}
+
+export class UpdateBookSummaryProvenanceDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['ai', 'librarian'])
+  summarySource?: 'ai' | 'librarian';
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['ai', 'librarian'])
+  synopsisSource?: 'ai' | 'librarian';
 
   @IsISO8601({ strict: true })
   expectedUpdatedAt!: string;

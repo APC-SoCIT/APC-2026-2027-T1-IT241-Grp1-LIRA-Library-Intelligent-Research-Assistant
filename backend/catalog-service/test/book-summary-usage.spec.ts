@@ -54,9 +54,11 @@ describe('BookSummaryService usage costs', () => {
       source_hash: 'b'.repeat(64),
       book_title: 'Large book',
       source_language: 'en',
-      summary: 'A complete summary.',
-      synopsis: 'A synopsis.',
-      status: 'pending_review',
+      summary: null,
+      synopsis: null,
+      summary_source: 'unknown',
+      synopsis_source: 'unknown',
+      status: 'generated',
       generation_token: 'generation-token',
       generated_by: 'student-id',
       generated_at: '2026-12-01T00:00:00.000Z',
@@ -97,13 +99,17 @@ describe('BookSummaryService usage costs', () => {
         } as Response;
       }
       if (init?.method === 'PATCH') {
-        return { ok: true, text: async () => JSON.stringify([summaryRow]) } as Response;
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return {
+          ok: true,
+          text: async () => JSON.stringify([{ ...summaryRow, ...body, status: 'generated' }]),
+        } as Response;
       }
       return { ok: true, text: async () => '[]' } as Response;
     }) as jest.Mock;
 
     await expect(service.generateSummary(42, resourceId, 'student-id'))
-      .resolves.toMatchObject({ status: 'pending_review', summary: 'A complete summary.' });
+      .resolves.toMatchObject({ status: 'generated', summary: 'A complete summary.' });
 
     expect(claimedBody[0]).toMatchObject({ p_daily_limit: 3, p_usage_cost: 2 });
     expect(providerSources.some((source) => source.includes('Chapter 1'))).toBe(true);

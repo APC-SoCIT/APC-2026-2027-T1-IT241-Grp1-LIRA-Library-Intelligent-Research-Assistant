@@ -63,18 +63,22 @@ describe('BookSummaryService', () => {
     });
   });
 
-  it('hides failed summary text from the student endpoint while keeping it in the librarian queue', async () => {
+  it('keeps existing summary fields visible when generation of the missing field fails', async () => {
     const row = {
       id: 'summary-uid', book_id: 42, resource_id: 'a'.repeat(64), book_title: 'Catalog Book',
-      source_language: 'eng', summary: 'Private full draft.', synopsis: 'Private synopsis.',
+      source_language: 'eng', summary: 'Existing full summary.', synopsis: null,
       status: 'failed', generated_at: '2026-11-24T10:00:00.000Z', reviewed_at: null,
       updated_at: '2026-11-24T10:00:00.000Z',
     };
     global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify([row]) }) as jest.Mock;
     const student = await service.getSummary(42, 'a'.repeat(64));
     const librarian = await service.listSummaries('failed');
-    expect(student).toBeNull();
-    expect(librarian[0]).toMatchObject({ summary: 'Private full draft.', synopsis: 'Private synopsis.' });
+    expect(student).toMatchObject({
+      status: 'failed',
+      summary: 'Existing full summary.',
+      synopsis: null,
+    });
+    expect(librarian[0]).toMatchObject({ summary: 'Existing full summary.', synopsis: null });
   });
 
   it('returns pending_review summary text to students while hiding rejected summary text', async () => {
@@ -89,6 +93,26 @@ describe('BookSummaryService', () => {
     const librarian = await service.listSummaries('pending_review');
     expect(student).toMatchObject({ status: 'pending_review', summary: 'Pending full draft.', synopsis: 'Pending synopsis.' });
     expect(librarian[0]).toMatchObject({ summary: 'Pending full draft.', synopsis: 'Pending synopsis.' });
+  });
+
+  it('returns generated AI summary text to students without requiring librarian approval', async () => {
+    const generatedRow = {
+      id: 'summary-uid', book_id: 42, resource_id: 'a'.repeat(64), book_title: 'Catalog Book',
+      source_language: 'eng', summary: 'Generated full summary.', synopsis: 'Generated synopsis.',
+      summary_source: 'ai', synopsis_source: 'ai', status: 'generated',
+      generated_at: '2026-11-24T10:00:00.000Z', reviewed_at: null,
+      updated_at: '2026-11-24T10:00:00.000Z',
+    };
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify([generatedRow]) }) as jest.Mock;
+
+    await expect(service.getSummary(42, 'a'.repeat(64))).resolves.toMatchObject({
+      status: 'generated',
+      summary: 'Generated full summary.',
+      synopsis: 'Generated synopsis.',
+      summarySource: 'ai',
+      synopsisSource: 'ai',
+      reviewedAt: null,
+    });
   });
 
   it('requires a summary before approving a pending summary', async () => {

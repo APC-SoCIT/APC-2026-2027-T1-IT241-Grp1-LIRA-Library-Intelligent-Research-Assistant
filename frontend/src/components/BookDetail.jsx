@@ -39,7 +39,7 @@ function Metadata({ label, value }) {
   )
 }
 
-export default function BookDetail({ book, language, onBack, onSaveBookmark, isBookmarked }) {
+export default function BookDetail({ book, language, onBack, onSaveBookmark, isBookmarked, user, onSummarizeInChatbot }) {
   const navigate = useNavigate()
   const [isSummaryExpanded, setIsSummaryExpanded] = useState(false)
   const t = (key) => translate(language, key)
@@ -92,7 +92,13 @@ export default function BookDetail({ book, language, onBack, onSaveBookmark, isB
                 {book.author && <p className="mt-4 text-sm font-semibold text-[#334d6e]">{t('by')} {book.author}</p>}
                 {readableResources[0] ? (
                   <div className="mt-4 border-t border-[var(--apc-border)] pt-3">
-                    <BookSummaryPanel book={book} resource={readableResources[0]} language={language} />
+                    <BookSummaryPanel
+                      book={book}
+                      resource={readableResources[0]}
+                      language={language}
+                      user={user}
+                      onSummarizeInChatbot={onSummarizeInChatbot}
+                    />
                   </div>
                 ) : book.description ? (
                   <div className="mt-4 border-t border-[var(--apc-border)] pt-3">

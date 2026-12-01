@@ -33,6 +33,7 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
   const [activeSearch, setActiveSearch] = useState(restored?.activeSearch || null);
   const [sourceFilter, setSourceFilter] = useState(restored?.sourceFilter || 'all');
   const [selectedBook, setSelectedBook] = useState(restored?.selectedBook || null);
+  const [chatbotSummaryRequest, setChatbotSummaryRequest] = useState(null);
   const [resultsView, setResultsView] = useState(restored?.resultsView || {});
   const searchSequence = useRef(0);
   const browseRef = useRef(restored || {});
@@ -60,6 +61,10 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
   const firstName = user?.user_metadata?.first_name || user?.user_metadata?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'Student';
   const displayFirstName = studentProfile?.first_name || firstName;
   const t = (key) => translate(language, key);
+
+  const handleSummarizeInChatbot = (book) => {
+    setChatbotSummaryRequest({ book, question: `Summarize this book: ${book.title}` });
+  };
 
   useLayoutEffect(() => {
     browseRef.current = { ...browseRef.current, books, complete: isResultsComplete, searchQuery, searchMode, activeSearch, sourceFilter, selectedBook, resultsView };
@@ -436,7 +441,15 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
           <div className={`catalog-discovery-layout ${showRecommendations ? 'with-recommendations' : ''}`}>
             <div className="min-w-0">
               {selectedBook ? (
-                <BookDetail book={selectedBook} language={language} onBack={() => setSelectedBook(null)} onSaveBookmark={handleSaveBookmark} isBookmarked={bookmarks.some((item) => item.book_id === selectedBook.id)} />
+                <BookDetail
+                  book={selectedBook}
+                  language={language}
+                  user={demoMode ? null : user}
+                  onBack={() => setSelectedBook(null)}
+                  onSaveBookmark={handleSaveBookmark}
+                  isBookmarked={bookmarks.some((item) => item.book_id === selectedBook.id)}
+                  onSummarizeInChatbot={handleSummarizeInChatbot}
+                />
               ) : (
                 <OpacSearchResults books={books} query={searchQuery} language={language} sourceFilter={sourceFilter} onSourceFilterChange={setSourceFilter} onSelectBook={handleSelectBook} onSaveBookmark={handleSaveBookmark} isBookmarked={(book) => bookmarks.some((item) => item.book_id === book.id)} demoMode={demoMode} complete={isResultsComplete} view={resultsView} onViewChange={setResultsView} />
               )}
@@ -457,7 +470,13 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
         )}
       </main>
       
-      <ChatbotPlaceholder language={language} currentBook={selectedBook} books={catalogBooks} user={demoMode ? null : user} />
+      <ChatbotPlaceholder
+        language={language}
+        currentBook={selectedBook}
+        books={catalogBooks}
+        user={demoMode ? null : user}
+        summaryRequest={chatbotSummaryRequest}
+      />
     </div>
   );
 }

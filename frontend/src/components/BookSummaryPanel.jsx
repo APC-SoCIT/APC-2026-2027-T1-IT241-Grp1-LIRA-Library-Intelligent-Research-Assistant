@@ -5,7 +5,7 @@ import { translate } from '../i18n/catalogTranslations'
 
 const delay = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds))
 
-export default function BookSummaryPanel({ book, resource, language = 'en' }) {
+export default function BookSummaryPanel({ book, resource, language = 'en', user, onSummarizeInChatbot }) {
   const [summary, setSummary] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -53,10 +53,26 @@ export default function BookSummaryPanel({ book, resource, language = 'en' }) {
     return () => { active = false }
   }, [book.id, resource.id, summary?.status])
 
+  const summarizeInChatbot = () => {
+    setError('')
+    onSummarizeInChatbot(book)
+  }
+
+  const hasSavedLibrarianSynopsis = Boolean(summary?.synopsisSource === 'librarian' && summary.synopsis?.trim())
+  const useBookDescription = Boolean(book.description?.trim() && !hasSavedLibrarianSynopsis)
+  const synopsisText = useBookDescription ? book.description : summary?.synopsis
+  const hasSynopsis = Boolean(synopsisText?.trim())
+  const hasFullSummary = Boolean(summary?.summary?.trim())
+  const missingSummaryKey = hasFullSummary
+    ? (hasSynopsis ? null : 'chatbotGenerateAISynopsis')
+    : (hasSynopsis ? 'chatbotGenerateAIFullSummary' : 'chatbotGenerateAISummary')
+  const generatingSummaryKey = hasFullSummary
+    ? 'chatbotGeneratingAISynopsis'
+    : (hasSynopsis ? 'chatbotGeneratingAIFullSummary' : 'chatbotGeneratingAISummary')
   const hasAiContent = Boolean(
     summary
-    && (summary.status === 'approved' || summary.status === 'pending_review')
-    && (summary.synopsis || summary.summary),
+    && ['generated', 'approved', 'pending_review', 'generating', 'failed'].includes(summary.status)
+    && (hasSynopsis || hasFullSummary),
   )
 
   if (loading && !book.description) return null
@@ -64,16 +80,29 @@ export default function BookSummaryPanel({ book, resource, language = 'en' }) {
   if (!hasAiContent) {
     return (
       <div className="space-y-2">
-        {(book.description || summary?.status === 'generating' || error) && (
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-[#172B4D]">{t('summary')}</h2>
-            {book.description && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                <FiUserCheck aria-hidden="true" /> Added by librarian
-              </span>
-            )}
-            {summary?.status === 'generating' && (
-              <span className="text-xs font-medium text-slate-600" role="status">AI summary is being generated…</span>
+        {(book.description || summary?.status === 'generating' || error || user?.id) && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-[#172B4D]">{t('summary')}</h2>
+              {book.description && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  <FiUserCheck aria-hidden="true" /> {t('chatbotSummaryAddedByLibrarian')}
+                </span>
+              )}
+              {summary?.status === 'generating' && (
+                <span className="text-xs font-medium text-slate-600" role="status">
+                  {t(generatingSummaryKey)}
+                </span>
+              )}
+            </div>
+            {user?.id && missingSummaryKey && summary?.status !== 'generating' && (
+              <button
+                type="button"
+                onClick={summarizeInChatbot}
+                className="text-xs font-semibold text-[#003A70] underline underline-offset-2"
+              >
+                {t(missingSummaryKey)}
+              </button>
             )}
           </div>
         )}
@@ -87,56 +116,89 @@ export default function BookSummaryPanel({ book, resource, language = 'en' }) {
             )}
           </>
         )}
+        {!user?.id && missingSummaryKey && summary?.status !== 'generating' && (
+          <p className="text-xs text-slate-600">{t('chatbotSummarySignInToGenerate')}</p>
+        )}
         {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
       </div>
     )
   }
 
-  const hasBoth = Boolean(summary.synopsis && summary.summary)
-  const activeMode = hasBoth ? viewMode : (summary.synopsis ? 'synopsis' : 'summary')
-  const displayedText = activeMode === 'synopsis' ? summary.synopsis : summary.summary
+  const hasBoth = hasSynopsis && hasFullSummary
+  const activeMode = hasBoth ? viewMode : (hasSynopsis ? 'synopsis' : 'summary')
+  const displayedText = activeMode === 'synopsis' ? synopsisText : summary.summary
+  const activeSource = activeMode === 'synopsis'
+    ? (useBookDescription ? 'librarian' : summary.synopsisSource)
+    : summary.summarySource
+  const activeSourceLabel = activeSource === 'librarian'
+    ? t('chatbotSummaryAddedByLibrarian')
+    : activeSource === 'ai' ? t('chatbotSummaryAIGenerated') : ''
 
   return (
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-semibold text-[#172B4D]">{t('summary')}</h2>
-          <span className="inline-flex items-center gap-1 rounded-full bg-[#E8F0FA] px-2.5 py-0.5 text-xs font-semibold text-[#003A70]">
-            <FiFileText aria-hidden="true" /> AI-generated
-          </span>
+          {activeSourceLabel && (
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+              activeSource === 'librarian' ? 'bg-slate-100 text-slate-700' : 'bg-[#E8F0FA] text-[#003A70]'
+            }`}>
+              {activeSource === 'librarian'
+                ? <FiUserCheck aria-hidden="true" />
+                : <FiFileText aria-hidden="true" />}
+              {activeSourceLabel}
+            </span>
+          )}
+          {summary.status === 'generating' && (
+            <span className="text-xs font-medium text-slate-600" role="status">{t(generatingSummaryKey)}</span>
+          )}
           {summary.status === 'approved' && (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-              <FiCheckCircle aria-hidden="true" /> Verified by librarian
+              <FiCheckCircle aria-hidden="true" /> {t('chatbotSummaryVerified')}
             </span>
           )}
           {summary.status === 'pending_review' && (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
-              <FiAlertCircle aria-hidden="true" /> Not approved by librarian
+              <FiAlertCircle aria-hidden="true" /> {t('chatbotSummaryPending')}
             </span>
           )}
         </div>
-        {hasBoth && (
-          <div className="inline-flex rounded-lg border border-[#c8d9ed] bg-[#f4f8fd] p-0.5" role="group" aria-label="Summary length">
+        <div className="flex flex-wrap items-center gap-2">
+          {user?.id && missingSummaryKey && summary.status !== 'generating' && (
             <button
               type="button"
-              onClick={() => setViewMode('synopsis')}
-              aria-pressed={activeMode === 'synopsis'}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${activeMode === 'synopsis' ? 'bg-[#003A70] text-white' : 'text-[#003A70] hover:bg-white'}`}
+              onClick={summarizeInChatbot}
+              className="text-xs font-semibold text-[#003A70] underline underline-offset-2"
             >
-              Short synopsis
+              {t(missingSummaryKey)}
             </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('summary')}
-              aria-pressed={activeMode === 'summary'}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${activeMode === 'summary' ? 'bg-[#003A70] text-white' : 'text-[#003A70] hover:bg-white'}`}
-            >
-              Full summary
-            </button>
-          </div>
-        )}
+          )}
+          {hasBoth && (
+            <div className="inline-flex rounded-lg border border-[#c8d9ed] bg-[#f4f8fd] p-0.5" role="group" aria-label={t('chatbotSummaryLengthLabel')}>
+              <button
+                type="button"
+                onClick={() => setViewMode('synopsis')}
+                aria-pressed={activeMode === 'synopsis'}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${activeMode === 'synopsis' ? 'bg-[#003A70] text-white' : 'text-[#003A70] hover:bg-white'}`}
+              >
+                {t('chatbotSummarySynopsisLabel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('summary')}
+                aria-pressed={activeMode === 'summary'}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${activeMode === 'summary' ? 'bg-[#003A70] text-white' : 'text-[#003A70] hover:bg-white'}`}
+              >
+                {t('chatbotSummaryFullLabel')}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
       <p className="whitespace-pre-line text-sm leading-6 text-[#526783]">{displayedText}</p>
+      {!user?.id && missingSummaryKey && summary.status !== 'generating' && (
+        <p className="text-xs text-slate-600">{t('chatbotSummarySignInToGenerate')}</p>
+      )}
       {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
     </div>
   )
