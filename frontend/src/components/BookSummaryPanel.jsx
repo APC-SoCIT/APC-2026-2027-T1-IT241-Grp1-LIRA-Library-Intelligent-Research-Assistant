@@ -58,8 +58,11 @@ export default function BookSummaryPanel({ book, resource, language = 'en', user
     onSummarizeInChatbot(book)
   }
 
-  const hasSavedLibrarianSynopsis = Boolean(summary?.synopsisSource === 'librarian' && summary.synopsis?.trim())
-  const useBookDescription = Boolean(book.description?.trim() && !hasSavedLibrarianSynopsis)
+  const useBookDescription = Boolean(
+    book.description?.trim()
+      && (!summary?.synopsis?.trim()
+        || (summary.synopsisSource === 'unknown' && summary.synopsis === book.description)),
+  )
   const synopsisText = useBookDescription ? book.description : summary?.synopsis
   const hasSynopsis = Boolean(synopsisText?.trim())
   const hasFullSummary = Boolean(summary?.summary?.trim())
@@ -86,7 +89,7 @@ export default function BookSummaryPanel({ book, resource, language = 'en', user
               <h2 className="text-sm font-semibold text-[#172B4D]">{t('summary')}</h2>
               {book.description && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                  <FiUserCheck aria-hidden="true" /> {t('chatbotSummaryAddedByLibrarian')}
+                  <FiFileText aria-hidden="true" /> {t('chatbotSummaryCatalogDescription')}
                 </span>
               )}
               {summary?.status === 'generating' && (
@@ -128,11 +131,13 @@ export default function BookSummaryPanel({ book, resource, language = 'en', user
   const activeMode = hasBoth ? viewMode : (hasSynopsis ? 'synopsis' : 'summary')
   const displayedText = activeMode === 'synopsis' ? synopsisText : summary.summary
   const activeSource = activeMode === 'synopsis'
-    ? (useBookDescription ? 'librarian' : summary.synopsisSource)
+    ? (useBookDescription ? 'catalog' : summary.synopsisSource)
     : summary.summarySource
-  const activeSourceLabel = activeSource === 'librarian'
-    ? t('chatbotSummaryAddedByLibrarian')
-    : activeSource === 'ai' ? t('chatbotSummaryAIGenerated') : ''
+  const activeSourceLabel = activeSource === 'catalog'
+    ? t('chatbotSummaryCatalogDescription')
+    : activeSource === 'librarian'
+      ? t('chatbotSummaryAddedByLibrarian')
+      : activeSource === 'ai' ? t('chatbotSummaryAIGenerated') : ''
 
   return (
     <div className="space-y-2.5">
@@ -141,7 +146,7 @@ export default function BookSummaryPanel({ book, resource, language = 'en', user
           <h2 className="text-sm font-semibold text-[#172B4D]">{t('summary')}</h2>
           {activeSourceLabel && (
             <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-              activeSource === 'librarian' ? 'bg-slate-100 text-slate-700' : 'bg-[#E8F0FA] text-[#003A70]'
+              activeSource === 'ai' ? 'bg-[#E8F0FA] text-[#003A70]' : 'bg-slate-100 text-slate-700'
             }`}>
               {activeSource === 'librarian'
                 ? <FiUserCheck aria-hidden="true" />

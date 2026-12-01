@@ -93,9 +93,9 @@ export class BookSummaryService {
     const existing = await this.getSummary(bookId, resourceId);
     if (existing?.summary?.trim() && existing.synopsis?.trim()) return existing;
     const book = await this.catalog.getBook(bookId);
-    const librarianSynopsis = book.description?.trim() ? book.description : undefined;
-    if (existing?.summary?.trim() && (existing.synopsis?.trim() || librarianSynopsis)) {
-      return this.withLibrarianSynopsis(existing, book.description);
+    const catalogSynopsis = book.description?.trim() ? book.description : undefined;
+    if (existing?.summary?.trim() && (existing.synopsis?.trim() || catalogSynopsis)) {
+      return this.withCatalogSynopsis(existing, book.description);
     }
     const resource = book.resources.find((entry) => entry.id === resourceId);
     if (!resource || !resource.contentUrl || !this.isSupportedFormat(resource.format)) {
@@ -122,17 +122,17 @@ export class BookSummaryService {
     const summary = claimed[0];
     if (!summary) throw new ServiceUnavailableException('The summary request could not be claimed.');
     if (summary.status !== 'generating' || summary.generation_token !== generationToken) {
-      return this.withLibrarianSynopsis(this.toStudentSummary(summary), book.description);
+      return this.withCatalogSynopsis(this.toStudentSummary(summary), book.description);
     }
 
     try {
-      const synopsis = summary.synopsis?.trim() ? summary.synopsis : librarianSynopsis;
+      const synopsis = summary.synopsis?.trim() ? summary.synopsis : catalogSynopsis;
       const hasSynopsis = Boolean(synopsis?.trim());
       const hasFullSummary = Boolean(summary.summary?.trim());
       const target = hasSynopsis
         ? (hasFullSummary ? null : 'summary')
         : (hasFullSummary ? 'synopsis' : 'both');
-      if (!target) return this.withLibrarianSynopsis(this.toStudentSummary(summary), book.description);
+      if (!target) return this.withCatalogSynopsis(this.toStudentSummary(summary), book.description);
 
       const generated = await this.summarize(
         book,
@@ -160,7 +160,7 @@ export class BookSummaryService {
         updated_at: new Date().toISOString(),
       });
       if (!updated[0]) throw new ServiceUnavailableException('The generated summary could not be saved.');
-      return this.withLibrarianSynopsis(this.toStudentSummary(updated[0]), book.description);
+      return this.withCatalogSynopsis(this.toStudentSummary(updated[0]), book.description);
     } catch (error) {
       await this.markGenerationFailed(summary.id, generationToken);
       throw error;
@@ -576,12 +576,12 @@ export class BookSummaryService {
     return summary;
   }
 
-  private withLibrarianSynopsis(
+  private withCatalogSynopsis(
     summary: PublicBookSummary,
     description?: string | null,
   ): PublicBookSummary {
-    if ((summary.synopsisSource === 'librarian' && summary.synopsis?.trim()) || !description?.trim()) return summary;
-    return { ...summary, synopsis: description, synopsisSource: 'librarian' };
+    if (summary.synopsis?.trim() || !description?.trim()) return summary;
+    return { ...summary, synopsis: description, synopsisSource: 'unknown' };
   }
 
   private isSupportedFormat(format: ResourceFormat): boolean {

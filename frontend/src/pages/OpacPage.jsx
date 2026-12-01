@@ -401,15 +401,6 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
 
         {/* Search Bar container */}
         <form onSubmit={handleSearch} onMouseEnter={() => { if (!selectedBook) setShowRecommendations(true); }} className="mx-auto flex max-w-5xl flex-wrap items-center gap-2 rounded-xl bg-white p-2 shadow-lg ring-1 ring-slate-200">
-            <input 
-              aria-label={t('searchPlaceholder')}
-              type="text" 
-              placeholder={t('searchPlaceholder')}
-              onFocus={() => { if (!selectedBook) setShowRecommendations(true); }}
-              className="h-12 min-w-0 flex-1 basis-64 rounded-lg px-4 text-slate-800 outline-none"
-              value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); if (!selectedBook) setShowRecommendations(true); }}
-            />
           <label className="flex h-12 shrink-0 items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600">
             <span className="whitespace-nowrap">{t('searchModeLabel')}</span>
             <select
@@ -422,6 +413,15 @@ export default function OpacPage({ user, bookId, demoMode = false }) {
               <option value="hybrid">{t('hybridSearch')}</option>
             </select>
           </label>
+          <input
+            aria-label={t('searchPlaceholder')}
+            type="text"
+            placeholder={t('searchPlaceholder')}
+            onFocus={() => { if (!selectedBook) setShowRecommendations(true); }}
+            className="h-12 min-w-0 flex-1 basis-64 rounded-lg px-4 text-slate-800 outline-none"
+            value={searchQuery}
+            onChange={(e) => { setSearchQuery(e.target.value); if (!selectedBook) setShowRecommendations(true); }}
+          />
           {!selectedBook && <button type="button" onClick={() => setShowRecommendations((visible) => !visible)} aria-pressed={showRecommendations} aria-label={t('recommendations')} aria-controls="catalog-recommendations-panel" title={t('recommendations')} className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border transition-colors ${showRecommendations ? 'border-[#003A70] bg-[var(--apc-blue-light)] text-[#004B87]' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
             <FiBookOpen className="h-4 w-4" aria-hidden="true" />
           </button>}

@@ -13,8 +13,9 @@ describe('BookSummaryService missing full summary', () => {
     global.fetch = originalFetch;
   });
 
-  it('generates only the missing full summary while preserving a librarian synopsis', async () => {
+  const generateMissingFullSummary = async (synopsisSource: 'librarian' | 'ai') => {
     const updatedAt = '2026-12-01T10:00:00.000Z';
+    const synopsis = synopsisSource === 'librarian' ? 'Synopsis added by librarian.' : 'AI-generated synopsis.';
     const approved = {
       id: 'summary-id',
       book_id: 42,
@@ -23,9 +24,9 @@ describe('BookSummaryService missing full summary', () => {
       book_title: 'Catalog Book',
       source_language: 'en',
       summary: null,
-      synopsis: 'Synopsis added by librarian.',
+      synopsis,
       summary_source: 'unknown',
-      synopsis_source: 'librarian',
+      synopsis_source: synopsisSource,
       status: 'approved',
       generation_token: 'old-token',
       generated_by: 'librarian-id',
@@ -53,6 +54,7 @@ describe('BookSummaryService missing full summary', () => {
         id: 42,
         title: 'Catalog Book',
         language: 'en',
+        description: 'Conflicting catalog description.',
         resources: [{ id: resourceId, format: 'text', contentUrl: 'https://example.test/book.txt' }],
       }),
       getResourceContent: jest.fn().mockResolvedValue({
@@ -108,8 +110,8 @@ describe('BookSummaryService missing full summary', () => {
     }) as jest.Mock;
 
     await expect(service.generateSummary(42, resourceId, 'student-id')).resolves.toMatchObject({
-      synopsis: 'Synopsis added by librarian.',
-      synopsisSource: 'librarian',
+      synopsis,
+      synopsisSource,
       summary: 'AI-generated full summary.',
       summarySource: 'ai',
       status: 'generated',
@@ -124,7 +126,12 @@ describe('BookSummaryService missing full summary', () => {
       summary_source: 'ai',
     });
     expect(savedBodies[0]).not.toHaveProperty('synopsis');
-  });
+  };
+
+  it.each(['librarian', 'ai'] as const)(
+    'preserves a saved %s synopsis while generating only the missing full summary',
+    generateMissingFullSummary,
+  );
 
   it('generates only the missing synopsis while preserving a librarian full summary', async () => {
     const updatedAt = '2026-12-01T10:00:00.000Z';
@@ -227,8 +234,8 @@ describe('BookSummaryService missing full summary', () => {
     expect(savedBodies[0]).not.toHaveProperty('summary_source');
   });
 
-  it('uses the librarian catalog description as the synopsis and generates only the missing full summary', async () => {
-    const description = 'A librarian-written catalog synopsis.';
+  it('uses a catalog description as an unverified synopsis fallback and generates only the missing full summary', async () => {
+    const description = 'Catalog synopsis without recorded provenance.';
     const generating = {
       id: 'summary-id',
       book_id: 42,
@@ -310,7 +317,7 @@ describe('BookSummaryService missing full summary', () => {
 
     await expect(service.generateSummary(42, resourceId, 'student-id')).resolves.toMatchObject({
       synopsis: description,
-      synopsisSource: 'librarian',
+      synopsisSource: 'unknown',
       summary: 'AI-generated full summary.',
       summarySource: 'ai',
       status: 'generated',

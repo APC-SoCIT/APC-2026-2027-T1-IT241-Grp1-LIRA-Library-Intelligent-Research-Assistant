@@ -316,17 +316,20 @@ export default function ChatbotPlaceholder({ language, currentBook, currentResou
               } else {
                 const useBookDescription = Boolean(
                   book.description?.trim()
-                    && !(summary.synopsisSource === 'librarian' && summary.synopsis?.trim()),
+                    && (!summary.synopsis?.trim()
+                      || (summary.synopsisSource === 'unknown' && summary.synopsis === book.description)),
                 )
                 const synopsis = useBookDescription ? book.description : summary.synopsis || ''
                 const full = summary.summary || ''
                 const lead = synopsis || full.match(/^.{1,220}?[.!?](?:\s|$)/s)?.[0]?.trim() || full.slice(0, 180)
                 const leadSource = synopsis
-                  ? (useBookDescription ? 'librarian' : summary.synopsisSource)
+                  ? (useBookDescription ? 'catalog' : summary.synopsisSource)
                   : summary.summarySource
                 const leadOrigin = leadSource === 'librarian'
                   ? t('chatbotSummaryAddedByLibrarian')
-                  : leadSource === 'ai' ? t('chatbotSummaryAIGenerated') : ''
+                  : leadSource === 'ai'
+                    ? t('chatbotSummaryAIGenerated')
+                    : leadSource === 'catalog' ? t('chatbotSummaryCatalogDescription') : ''
                 const leadLabel = synopsis ? t('chatbotSummarySynopsisLabel') : t('chatbotSummaryFullLabel')
                 const fullOrigin = summary.summarySource === 'librarian'
                   ? t('chatbotSummaryAddedByLibrarian')
